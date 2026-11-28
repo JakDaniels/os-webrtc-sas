@@ -59,6 +59,9 @@ namespace osWebRtcSas
         /// <summary>Rooms whose sound settings have been checked (and acoustics applied) since start-up.</summary>
         private readonly ConcurrentDictionary<string, bool> _settingsChecked = new();
 
+        /// <summary>Rooms told their region's corner and size (metadata "region") since start-up.</summary>
+        private readonly ConcurrentDictionary<string, bool> _regionTold = new();
+
         /// <summary>Rooms whose sound settings the server refused: made, and joined, with the server's defaults.</summary>
         private readonly ConcurrentDictionary<string, bool> _settingsRefused = new();
         private readonly bool _messageDetails;
@@ -638,7 +641,39 @@ namespace osWebRtcSas
             {
                 CheckSettings(roomId, roomName, room, settings, SasRoomScripts.ControllerOf(room, roomId) is not null);
             }
+            if (_regionTold.TryAdd(roomId, true))
+            {
+                TellRegion(roomId, roomName, room, scene);
+            }
             return room;
+        }
+
+        /// <summary>
+        /// Once per room after start-up: records the region's south-west corner (global metres) and size in the room's
+        /// metadata ("region": x, y, sizeX, sizeY), unless it is already there, so tools such as the load tool can turn
+        /// the room's global positions into region-local ones, var-regions included.
+        /// </summary>
+        private void TellRegion(string roomId, string roomName, JsonObject room, Scene scene)
+        {
+            var info = scene.RegionInfo;
+            var region = new JsonObject
+            {
+                ["x"] = (double)info.WorldLocX, ["y"] = (double)info.WorldLocY,
+                ["sizeX"] = (double)info.RegionSizeX, ["sizeY"] = (double)info.RegionSizeY,
+            };
+            if (room["metadata"]?["region"] is JsonObject current && JsonNode.DeepEquals(current, region))
+            {
+                return;
+            }
+            try
+            {
+                _client!.UpdateRoom(roomId, new JsonObject { ["metadata"] = new JsonObject { ["region"] = region } });
+            }
+            catch (SasException e)
+            {
+                _regionTold.TryRemove(roomId, out _);
+                Log.Warn($"{LogHeader} Could not record the region in room {roomName}: {e.Message}");
+            }
         }
 
         /// <summary>The script functions have set this room: the configuration no longer applies to it (until restart).</summary>
