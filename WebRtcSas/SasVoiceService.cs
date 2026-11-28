@@ -59,6 +59,9 @@ namespace osWebRtcSas
         /// <summary>Rooms whose sound settings have been checked (and acoustics applied) since start-up.</summary>
         private readonly ConcurrentDictionary<string, bool> _settingsChecked = new();
 
+        /// <summary>Each region's sound settings, read from its RegionInfo once (see SettingsFor).</summary>
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<RegionInfo, RoomSettings> _regionSettings = new();
+
         /// <summary>Rooms told their region's corner and size (metadata "region") since start-up.</summary>
         private readonly ConcurrentDictionary<string, bool> _regionTold = new();
 
@@ -730,11 +733,16 @@ namespace osWebRtcSas
             Log.Info($"{LogHeader} Room {roomName}: engine {engine}, distance curve {profile ?? "server default"}, acoustics {acoustics}");
         }
 
-        /// <summary>The region's sound settings: its Regions.ini overrides, else [SasWebRtcVoice]. Parcels use their region's.</summary>
-        private RoomSettings SettingsFor(Scene scene) => new(
-            Override(scene, "SasSpatialProfile", _defaults.SpatialProfile),
-            Override(scene, "SasEngine", _defaults.Engine),
-            Override(scene, "SasAcoustics", _defaults.Acoustics));
+        /// <summary>
+        /// The region's sound settings: its Regions.ini overrides, else [SasWebRtcVoice]. Parcels use their region's.
+        /// Read once per RegionInfo (Regions.ini is read at start-up, and a region restart makes a new one): core's
+        /// GetSetting logs a DEBUG line for every key a region does not set, and rooms are looked up on every join.
+        /// </summary>
+        private RoomSettings SettingsFor(Scene scene) =>
+            _regionSettings.GetValue(scene.RegionInfo, _ => new RoomSettings(
+                Override(scene, "SasSpatialProfile", _defaults.SpatialProfile),
+                Override(scene, "SasEngine", _defaults.Engine),
+                Override(scene, "SasAcoustics", _defaults.Acoustics)));
 
         /// <summary>A region's own value if it sets one (empty or missing: the simulator's).</summary>
         private static string? Override(Scene scene, string key, string? simulatorValue) =>
