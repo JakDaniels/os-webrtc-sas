@@ -33,8 +33,11 @@ client has a "Create an NPC in-world" tick box, its load tool `--npc`), `always`
 region unseen). The NPC has the voice-list name and copies the look of the avatars in `NpcAppearancesFrom` in turn
 (names, avatar UUIDs, or the asset UUIDs of appearance notecards saved with `osAgentSaveAppearance`, which also store
 the baked textures; without any it is a cloud); it stands where the participant is in the room and turns with its Facing control, and
-viewers show its white dot when it talks. If the NPC is moved in-world (pushed, or by a script) by more than 25 cm, its
-voice moves with it. It appears only while the participant's position is inside the room's
+viewers show its white dot when it talks. It stands on the walkable surface physics finds below where it was put (a ray
+cast down), so on mesh ground rather than the region terrain under it; one given no useful height (0, or below the
+terrain) stands on the topmost walkable surface up to `NpcGroundSearch` metres (default 100) above the terrain, which
+misses skyboxes. Where it stands goes back to the server at once. If the NPC is moved in-world (pushed, or by a script)
+by more than 25 cm, its voice moves with it. It appears only while the participant's position is inside the room's
 region, and goes when the participant leaves. NPC ids are stable while the simulator runs (from a start-up secret, the room and the name), so a bot that rejoins
 under the same name, e.g. after a server restart, keeps its entry in viewers' voice lists; removed NPCs and guests are
 reported to the server, so viewers that missed the leave drop them.
@@ -141,7 +144,7 @@ same name with `Sas` in front. Everything the module sends to SpatialAudioServer
 | (fixed) | — | `spatial: true`, `clientPose: tethered` | no |
 
 The module's other settings stay in the simulator: `PositionUpdateMilliseconds` (how often avatar positions are
-sent), `Calls`, `RegisterGuestNames` / `GuestLastName`, `NpcAppearancesFrom`, and the connection (`ServerURI`,
+sent), `Calls`, `RegisterGuestNames` / `GuestLastName`, `NpcAppearancesFrom`, `NpcGroundSearch`, and the connection (`ServerURI`,
 `APIKey`, `AcceptSelfSignedCertificate`, `RequestTimeoutSeconds`).
 
 ```ini
