@@ -37,7 +37,13 @@ viewers show its white dot when it talks. It stands on the walkable surface phys
 cast down), so on mesh ground rather than the region terrain under it; one given no useful height (0, or below the
 terrain) stands on the topmost walkable surface up to `NpcGroundSearch` metres (default 100) above the terrain, which
 misses skyboxes. Where it stands goes back to the server at once. If the NPC is moved in-world (pushed, or by a script)
-by more than 25 cm, its voice moves with it. It appears only while the participant's position is inside the room's
+by more than 25 cm, its voice moves with it.
+
+The module also publishes each region's parcels to SpatialAudioServer, so clients that place participants by position
+(the load tool's bots) can pick the room a viewer standing there would be in. Every parcel with voice and its own
+channel gets its room, made if missing (an idle room costs nothing), with the parcel's shape in its metadata
+(`"parcel": {"bitmap", "width", "height", "cell"}`, OpenSim's 4 m grid). The region's room gets the ground where voice
+is off (`"voiceOff"`). This is checked every 10 s and sent only when something changed. It appears only while the participant's position is inside the room's
 region, and goes when the participant leaves. NPC ids are stable while the simulator runs (from a start-up secret, the room and the name), so a bot that rejoins
 under the same name, e.g. after a server restart, keeps its entry in viewers' voice lists; removed NPCs and guests are
 reported to the server, so viewers that missed the leave drop them.
