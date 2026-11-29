@@ -154,7 +154,8 @@ namespace osWebRtcSas
             {
                 var looks = sas.GetString("NpcAppearancesFrom", string.Empty)
                     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                _webUserAvatars = new SasWebUserAvatars(_client, _webUserAvatarsMode, _guestLastName, looks);
+                var groundSearch = sas.GetFloat("NpcGroundSearch", SasWebUserAvatars.DefaultGroundSearch);
+                _webUserAvatars = new SasWebUserAvatars(_client, _webUserAvatarsMode, _guestLastName, looks, Math.Max(0, groundSearch));
                 Log.Info($"{LogHeader} Web users are shown in-world as NPCs: {_webUserAvatarsMode}");
             }
             if (_registerGuestNames || _webUserAvatars is not null)

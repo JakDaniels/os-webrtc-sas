@@ -84,6 +84,12 @@
     ; Empty: OpenSim's default appearance, which viewers show as a cloud.
     NpcAppearancesFrom =
 
+    ; NPCs stand on the walkable surface physics finds below them (a ray cast down), so on mesh ground rather than
+    ; the region terrain under it. One given no useful height (0, or below the terrain, as the load tool's --random
+    ; without --around) stands on the topmost walkable surface up to this many metres above the region terrain:
+    ; high enough for mesh ground and buildings, low enough to miss skyboxes.
+    NpcGroundSearch = 100
+
     ; Group and P2P voice calls: each call gets a non-spatial room on the server, removed when it ends. OpenSim's own
     ; WebRtcVoiceRegionModule cannot start these calls yet (see the README), so this module answers the viewer's
     ; ChatSessionRequest in its place, unless the running OpenSim handles calls itself. A P2P callee is rung only if

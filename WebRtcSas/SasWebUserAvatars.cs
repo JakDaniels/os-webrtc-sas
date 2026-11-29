@@ -13,6 +13,7 @@ using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Region.PhysicsModules.SharedBase;
 using OpenSim.Services.Interfaces;
 
 namespace osWebRtcSas
@@ -39,6 +40,9 @@ namespace osWebRtcSas
     /// look while it is in a region here, else its stored appearance (whose baked textures may have expired: a cloud);
     /// a notecard's asset UUID loads an appearance saved with <c>osAgentSaveAppearance</c>, which also stores the
     /// baked textures, so it keeps working.</para>
+    /// <para>Ground: an NPC is stood on the walkable surface physics would put it on, found by a ray cast down
+    /// (<see cref="OnGround"/>), so on regions whose ground is mesh it stands on the mesh, not on the region terrain
+    /// below it. Where it ends up is sent back to the server, so the voice (and the bot's spoken position) follow.</para>
     /// </remarks>
     internal sealed class SasWebUserAvatars
     {
@@ -52,6 +56,7 @@ namespace osWebRtcSas
         private readonly SasClient _client;
         private readonly string _lastName;
         private readonly string[] _appearancesFrom;
+        private readonly float _groundSearch;
         private int _nextAppearance;
 
         /// <summary>Mixed into NPC ids so they cannot be worked out from the room and name.</summary>
@@ -69,13 +74,28 @@ namespace osWebRtcSas
         private bool _npcModuleMissingLogged;
 
         /// <param name="appearancesFrom">Avatar names ("First Last") or UUIDs whose looks NPCs copy, in turn.</param>
-        public SasWebUserAvatars(SasClient client, string mode, string lastName, IEnumerable<string> appearancesFrom)
+        /// <param name="groundSearch">
+        /// How far above the region terrain the search for the ground starts when an NPC has no useful height (m), so
+        /// it finds a mesh ground above the terrain but not a skybox.
+        /// </param>
+        public SasWebUserAvatars(SasClient client, string mode, string lastName, IEnumerable<string> appearancesFrom,
+            float groundSearch = DefaultGroundSearch)
         {
             _client = client;
             Mode = mode;
             _lastName = lastName;
             _appearancesFrom = System.Linq.Enumerable.ToArray(appearancesFrom);
+            _groundSearch = groundSearch;
         }
+
+        /// <summary><c>NpcGroundSearch</c>'s default (m).</summary>
+        public const float DefaultGroundSearch = 100;
+
+        /// <summary>An avatar's position is about this far above its feet (half a typical avatar's height).</summary>
+        private const float StandHeight = 0.9f;
+
+        /// <summary>A surface this level or more (the z of its normal) can be stood on.</summary>
+        private const float Walkable = 0.7f;
 
         /// <summary>The ids of the web and bot participants in a room listing (not SL avatars).</summary>
         public static void AddIds(JsonArray participants, HashSet<Guid> into)
@@ -134,13 +154,17 @@ namespace osWebRtcSas
                     }
                     if (pose is { } moved && (npc.Pose is not { } last || Moved(last, moved)) && Local(npc.Scene, moved) is { } local)
                     {
-                        presence.Teleport(local);
+                        var stand = OnGround(npc.Scene, local);
+                        presence.Teleport(stand);
                         presence.Rotation = new Quaternion((float)moved.Qx, (float)moved.Qy, (float)moved.Qz, (float)moved.Qw);
-                        npc.Pose = moved;
+                        npc.Pose = Grounded(npc.Scene, moved, stand, id, dragged);
                     }
                     else if (npc.Pose is { } placed && Dragged(npc.Scene, presence, placed) is { } there)
                     {
-                        if (DateTime.UtcNow - npc.Created < SettleTime && Local(npc.Scene, placed) is { } back)
+                        // Only a sideways jump is ubODE's fault; settling up or down onto the ground is followed.
+                        double sx = there.X - placed.X, sy = there.Y - placed.Y;
+                        if (DateTime.UtcNow - npc.Created < SettleTime && sx * sx + sy * sy > DragDistance * DragDistance
+                            && Local(npc.Scene, placed) is { } back)
                         {
                             // Just made: ubODE can throw a new NPC towards the region's corner about a second after it
                             // appears (see SettleTime). Put it back instead of moving its voice. Moving the physics body
@@ -162,7 +186,7 @@ namespace osWebRtcSas
                     continue;
                 }
                 _npcs.TryRemove(id, out _); // gone from the scene (removed in-world, region restarted): make another
-                Create(room, scene, id, ((string?)participant["displayName"])?.Trim() ?? "Guest", pose);
+                Create(room, scene, id, ((string?)participant["displayName"])?.Trim() ?? "Guest", pose, dragged);
             }
             if (dragged.Count > 0)
             {
@@ -220,9 +244,74 @@ namespace osWebRtcSas
             }
         }
 
-        private void Create(string room, Scene scene, Guid id, string name, SasPose? pose)
+        /// <summary>
+        /// Where an NPC put at <paramref name="local"/> stands: on the first walkable surface physics finds below it
+        /// (a ray cast down from 2 m above), or, when its height says nothing (0 or less, or under the region terrain),
+        /// on the topmost walkable surface below <see cref="_groundSearch"/> above the terrain, so on mesh ground over
+        /// the terrain rather than the terrain, and not in a skybox. Without a hit (no physics ray casts), on the
+        /// region terrain.
+        /// </summary>
+        internal Vector3 OnGround(Scene scene, Vector3 local)
         {
-            if (pose is not { } p || Local(scene, p) is not { } local)
+            var terrain = scene.GetGroundHeight(local.X, local.Y);
+            var useful = local.Z > 0.01f && local.Z >= terrain - 0.5f;
+            var from = useful ? local.Z + 2 : terrain + _groundSearch;
+            var ground = Surface(scene, local.X, local.Y, from, from - terrain + 50) ?? terrain;
+            return new Vector3(local.X, local.Y, ground + StandHeight);
+        }
+
+        /// <summary>The highest walkable surface a ray cast straight down from <paramref name="from"/> hits, if any.</summary>
+        private static float? Surface(Scene scene, float x, float y, float from, float length)
+        {
+            if (scene.PhysicsScene is not PhysicsScene physics || length <= 0)
+            {
+                return null;
+            }
+            try
+            {
+                var origin = new Vector3(x, y, from);
+                var down = new Vector3(0, 0, -1);
+                var hits = physics.SupportsRaycastWorldFiltered()
+                    ? physics.RaycastWorld(origin, down, length, 16,
+                        RayFilterFlags.land | RayFilterFlags.nonphysical | RayFilterFlags.physical) as List<ContactResult>
+                    : physics.RaycastWorld(origin, down, length, 16);
+                float? best = null;
+                foreach (var hit in hits ?? [])
+                {
+                    if (hit.Normal.Z >= Walkable && (best is not { } b || hit.Pos.Z > b))
+                    {
+                        best = hit.Pos.Z;
+                    }
+                }
+                return best;
+            }
+            catch (Exception e)
+            {
+                Log.Debug($"{LogHeader} Ray cast for the ground at {x}, {y} failed: {e.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The pose the NPC stands at: <paramref name="pose"/> at <paramref name="stand"/>'s height. Queued to go back to
+        /// the server when it differs from what the server had, so the voice is where the NPC is.
+        /// </summary>
+        private static SasPose Grounded(Scene scene, SasPose pose, Vector3 stand, Guid id, List<(Guid, SasPose)> report)
+        {
+            var grounded = pose with
+            {
+                X = scene.RegionInfo.WorldLocX + stand.X, Y = scene.RegionInfo.WorldLocY + stand.Y, Z = stand.Z,
+            };
+            if (Math.Abs(grounded.Z - pose.Z) > DragDistance)
+            {
+                report.Add((id, grounded));
+            }
+            return grounded;
+        }
+
+        private void Create(string room, Scene scene, Guid id, string name, SasPose? pose, List<(Guid, SasPose)> report)
+        {
+            if (pose is not { } p || Local(scene, p) is not { } found)
             {
                 if (_outside.TryAdd(id, true))
                 {
@@ -230,6 +319,7 @@ namespace osWebRtcSas
                 }
                 return;
             }
+            var local = OnGround(scene, found);
             var npcs = scene.RequestModuleInterface<INPCModule>();
             if (npcs is null)
             {
@@ -255,7 +345,7 @@ namespace osWebRtcSas
             {
                 s.RequestModuleInterface<IUserManagement>()?.AddSystemUser(npcId, name, _lastName);
             }
-            _npcs[id] = new Npc(npcId, scene, room) { Pose = p };
+            _npcs[id] = new Npc(npcId, scene, room) { Pose = Grounded(scene, p, local, id, report) };
             _outside.TryRemove(id, out _);
             Log.Info($"{LogHeader} NPC {name} {_lastName} ({npcId}) for participant {id} in {scene.RegionInfo.RegionName} at {local}");
             Tie(room, id, npcId.Guid);
