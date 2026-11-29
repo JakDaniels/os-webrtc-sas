@@ -70,6 +70,8 @@ namespace osWebRtcSas
         private readonly bool _messageDetails;
         private readonly System.Threading.Timer? _poseTimer;
         private readonly System.Threading.Timer? _nameTimer;
+        private readonly System.Threading.Timer? _parcelTimer;
+        private readonly SasParcelMaps? _parcelMaps;
         private readonly string _guestLastName = "(web)";
         private readonly bool _registerGuestNames;
         private int _registeringNames;
@@ -162,6 +164,11 @@ namespace osWebRtcSas
             {
                 _nameTimer = new System.Threading.Timer(_ => RegisterGuestNames(), null, 1000, 1000);
             }
+
+            // Each region's parcels, for clients placing participants by position (SasParcelMaps), every 10 s.
+            var parcelMaps = new SasParcelMaps(this, _client);
+            _parcelMaps = parcelMaps;
+            _parcelTimer = new System.Threading.Timer(_ => parcelMaps.Refresh(), null, 5000, 10000);
 
             // Avatar positions as the simulator sees them, for every avatar with a voice session.
             var every = sas.GetInt("PositionUpdateMilliseconds", 250);
@@ -457,11 +464,13 @@ namespace osWebRtcSas
                     .OfType<string>().ToHashSet();
                 if (_webUserAvatars is not null)
                 {
-                    // Web users may join a region's room while no viewer here is in it.
+                    // Web users may join a region's room while no viewer here is in it; bots placed by position, a
+                    // parcel's (SasParcelMaps).
                     foreach (var scene in SceneManager.Instance.Scenes)
                     {
                         rooms.Add($"region:{scene.RegionInfo.RegionID}");
                     }
+                    rooms.UnionWith(_parcelMaps?.Rooms ?? []);
                 }
                 var seen = new HashSet<UUID>();
                 var seenParticipants = new HashSet<Guid>();
