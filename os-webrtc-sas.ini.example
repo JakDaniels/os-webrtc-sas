@@ -42,7 +42,7 @@
     SpatialProfile =
 
     ; The mix engine: "matrix" (the server's default for spatial rooms, Media:SpatialEngine), "matrix-shared",
-    ; "pairchains", or "acoustic" (room acoustics; only on servers with the acousticmultimixer plugin: "sas status"
+    ; or "acoustic" (room acoustics; only on servers with the acousticmultimixer plugin: "sas status"
     ; on the simulator console lists the server's engines). Applied like SpatialProfile. A setting the server does not
     ; have is logged, and the room made with the server's defaults.
     Engine =

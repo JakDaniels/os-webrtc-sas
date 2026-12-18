@@ -143,7 +143,7 @@ same name with `Sas` in front. Everything the module sends to SpatialAudioServer
 | `[SasWebRtcVoice]` | Per region (`Regions.ini`) | SAS room setting | Changes an existing room? |
 |---|---|---|---|
 | `SpatialProfile`: the distance curve, `outdoor` (physical fall-off from 2 m, the server's default), `meeting` (SL's Vivox curve: full volume to 10 m, silent from 35 m), or another of the server's `Media:Spatial:Profiles` | `SasSpatialProfile` | `spatialProfile` | yes, when the room is next empty (see below) |
-| `Engine`: the mix engine, `matrix` (the server's default for spatial rooms), `matrix-shared`, `pairchains`, `acoustic` (needs the acousticmultimixer plugin on the server) | `SasEngine` | `engine` | yes, when the room is next empty (see below) |
+| `Engine`: the mix engine, `matrix` (the server's default for spatial rooms), `matrix-shared`, `acoustic` (needs the acousticmultimixer plugin on the server) | `SasEngine` | `engine` | yes, when the room is next empty (see below) |
 | `Acoustics`: the kind of space (early reflections and reverb), `outdoor` (none), `tiny-room`, `small-room`, `big-room`, `hall`, `long-hall`, `cave`, `cathedral`; heard only with the `acoustic` engine | `SasAcoustics` | `acoustics` | yes, when a viewer first joins it after the simulator starts |
 | `WebUserAvatars` (`off`, `optional`, `always`) | — | `inWorldAvatars` | yes, on every join |
 | `MaxParticipantsPerRoom` (0: the server's default) | — | `maxParticipants` | no |
