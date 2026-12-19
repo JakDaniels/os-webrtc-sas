@@ -117,6 +117,12 @@ cp addon-modules/os-webrtc-sas/os-webrtc-sas.ini.example bin/config/os-webrtc-sa
 Set `ServerURI` and `APIKey` in `[SasWebRtcVoice]` (create a key on the server with
 `SpatialAudioServer apikey create <label>`). Voice must also be allowed in the estate and parcel settings.
 
+The simulator tells the server its name, grid, regions and versions about once a minute, and when it stops, so that the
+server's admin page (Connections, SpatialAudioServer 0.9.0 and later) shows which simulators use it and warns of one that
+goes quiet. Give it a name there with `SimulatorName`; without one it is named after its regions. It is recognised by an id
+in `bin/SasSimulatorId-<port>.json`: keep that file when you move or reinstall the simulator. A copied folder with other
+regions gets an id of its own. With an older server the log says once that it cannot do this; voice works as before.
+
 **The simulator must give viewers STUN servers.** On OpenSim grids, WebRTC viewers take their STUN servers from
 the region's simulator features (`stun-servers`), which OpenSim fills from `StunServers`. A region that sets none
 gives viewers an empty list, and their voice never starts: the viewer cannot create its WebRTC connection (its log

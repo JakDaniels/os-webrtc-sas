@@ -42,6 +42,7 @@ namespace osWebRtcSas
     public sealed class SasClient : IDisposable
     {
         private readonly HttpClient _http;
+        private string? _clientId;
 
         public SasClient(Uri server, string apiKey, TimeSpan timeout, bool acceptSelfSigned)
         {
@@ -52,10 +53,25 @@ namespace osWebRtcSas
             }
             _http = new HttpClient(handler) { BaseAddress = server, Timeout = timeout };
             _http.DefaultRequestHeaders.Add("X-Api-Key", apiKey);
+            _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue(SasVersion.Name, SasVersion.Version));
             Server = server;
         }
 
         public Uri Server { get; }
+
+        /// <summary>This simulator's lasting id, once known: with it the server knows whose requests these are.</summary>
+        public string? ClientId
+        {
+            get => Volatile.Read(ref _clientId);
+            set => Volatile.Write(ref _clientId, value);
+        }
+
+        /// <summary>Says which simulator this is (PUT /api/connections/{id}, servers from 0.9.0). Returns in how many seconds to do so again.</summary>
+        public double Introduce(string id, JsonObject introduction, TimeSpan timeout) =>
+            (double?)Send(HttpMethod.Put, $"api/connections/{Escape(id)}", introduction, null, timeout)?["secondsToNext"] ?? 60;
+
+        /// <summary>Says that this simulator stops.</summary>
+        public void SignOff(string id, TimeSpan timeout) => Send(HttpMethod.Post, $"api/connections/{Escape(id)}/stopped", null, null, timeout);
 
         /// <summary>GET /api/status, giving up after <paramref name="timeout"/> if that is shorter than the usual timeout.</summary>
         public JsonObject Status(TimeSpan? timeout = null) => Send(HttpMethod.Get, "api/status", null, null, timeout)!;
@@ -264,6 +280,10 @@ namespace osWebRtcSas
             if (body is not null)
             {
                 request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+            }
+            if (ClientId is { } id)
+            {
+                request.Headers.Add("X-Sas-Client", id);
             }
             if (bearer is not null)
             {

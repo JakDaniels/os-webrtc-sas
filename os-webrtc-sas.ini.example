@@ -19,6 +19,10 @@
     ; A control-API key: on the server run "SpatialAudioServer apikey create <label>".
     APIKey = sas_ChangeMe
 
+    ; What the server's admin page calls this simulator (its Connections page, SpatialAudioServer 0.9.0 and later; it also
+    ; shows the grid, regions and versions). Empty: named after its regions.
+    SimulatorName =
+
     ; Accept the server's self-signed certificate when ServerURI is https (LAN testing only).
     AcceptSelfSignedCertificate = false
 
