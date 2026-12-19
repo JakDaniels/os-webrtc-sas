@@ -117,6 +117,12 @@ cp addon-modules/os-webrtc-sas/os-webrtc-sas.ini.example bin/config/os-webrtc-sa
 Set `ServerURI` and `APIKey` in `[SasWebRtcVoice]` (create a key on the server with
 `SpatialAudioServer apikey create <label>`). Voice must also be allowed in the estate and parcel settings.
 
+The simulator tells the server its name, grid, regions and versions about once a minute, and when it stops, so that the
+server's admin page (Connections, SpatialAudioServer 0.9.0 and later) shows which simulators use it and warns of one that
+goes quiet. Give it a name there with `SimulatorName`; without one it is named after its regions. It is recognised by an id
+in `bin/SasSimulatorId-<port>.json`: keep that file when you move or reinstall the simulator. A copied folder with other
+regions gets an id of its own. With an older server the log says once that it cannot do this; voice works as before.
+
 **The simulator must give viewers STUN servers.** On OpenSim grids, WebRTC viewers take their STUN servers from
 the region's simulator features (`stun-servers`), which OpenSim fills from `StunServers`. A region that sets none
 gives viewers an empty list, and their voice never starts: the viewer cannot create its WebRTC connection (its log
@@ -143,7 +149,7 @@ same name with `Sas` in front. Everything the module sends to SpatialAudioServer
 | `[SasWebRtcVoice]` | Per region (`Regions.ini`) | SAS room setting | Changes an existing room? |
 |---|---|---|---|
 | `SpatialProfile`: the distance curve, `outdoor` (physical fall-off from 2 m, the server's default), `meeting` (SL's Vivox curve: full volume to 10 m, silent from 35 m), or another of the server's `Media:Spatial:Profiles` | `SasSpatialProfile` | `spatialProfile` | yes, when the room is next empty (see below) |
-| `Engine`: the mix engine, `matrix` (the server's default for spatial rooms), `matrix-shared`, `pairchains`, `acoustic` (needs the acousticmultimixer plugin on the server) | `SasEngine` | `engine` | yes, when the room is next empty (see below) |
+| `Engine`: the mix engine, `matrix` (the server's default for spatial rooms), `matrix-shared`, `acoustic` (needs the acousticmultimixer plugin on the server) | `SasEngine` | `engine` | yes, when the room is next empty (see below) |
 | `Acoustics`: the kind of space (early reflections and reverb), `outdoor` (none), `tiny-room`, `small-room`, `big-room`, `hall`, `long-hall`, `cave`, `cathedral`; heard only with the `acoustic` engine | `SasAcoustics` | `acoustics` | yes, when a viewer first joins it after the simulator starts |
 | `WebUserAvatars` (`off`, `optional`, `always`) | — | `inWorldAvatars` | yes, on every join |
 | `MaxParticipantsPerRoom` (0: the server's default) | — | `maxParticipants` | no |

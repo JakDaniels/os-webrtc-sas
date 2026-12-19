@@ -19,6 +19,10 @@
     ; A control-API key: on the server run "SpatialAudioServer apikey create <label>".
     APIKey = sas_ChangeMe
 
+    ; What the server's admin page calls this simulator (its Connections page, SpatialAudioServer 0.9.0 and later; it also
+    ; shows the grid, regions and versions). Empty: named after its regions.
+    SimulatorName =
+
     ; Accept the server's self-signed certificate when ServerURI is https (LAN testing only).
     AcceptSelfSignedCertificate = false
 
@@ -42,7 +46,7 @@
     SpatialProfile =
 
     ; The mix engine: "matrix" (the server's default for spatial rooms, Media:SpatialEngine), "matrix-shared",
-    ; "pairchains", or "acoustic" (room acoustics; only on servers with the acousticmultimixer plugin: "sas status"
+    ; or "acoustic" (room acoustics; only on servers with the acousticmultimixer plugin: "sas status"
     ; on the simulator console lists the server's engines). Applied like SpatialProfile. A setting the server does not
     ; have is logged, and the room made with the server's defaults.
     Engine =
