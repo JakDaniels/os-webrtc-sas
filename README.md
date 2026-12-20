@@ -212,9 +212,9 @@ The module adds script functions. They are OpenSim functions registered by a mod
 
 | Function | Does |
 |---|---|
-| `string sasSetRoomParameters(string notecard)` | sets the room from a notecard in the object; `""`, or why not |
+| `string sasSetRoomParameters(string notecard)` | sets the room from a notecard in the object, which describes all of its acoustics; `""`, or why not |
 | `string sasGetRoomParameters(string notecard)` | saves the room's settings to a notecard in the object (replacing one of that name); `""`, or why not |
-| `string sasSetRoomParametersText(string text)` | as `sasSetRoomParameters`, from text in the same format |
+| `string sasSetRoomParametersText(string text)` | changes only the settings named in the text (the same format); `""`, or why not |
 | `string sasGetRoomParametersText()` | the room's settings as text; `""` on failure (the reason goes to the debug channel) |
 
 They act on the voice room of the parcel the object stands on: the parcel's own room, or the region's if the parcel
@@ -234,12 +234,19 @@ acoustics = cathedral
 - Acoustic parameters (heard with the `acoustic` engine, at once): any of SpatialAudioServer's room parameters by
   its element name, e.g. `reverb-decay = 1.6`, `reflection-delays = 12, 20, 33`, or the room's size and surfaces
   (`room-width`, `room-depth`, `room-height`, `wall-material = stone`, `floor-material = carpet`,
-  `room-contents = furnished`), which then give its reflections and reverb. They override the preset; a key with no
-  value (`reverb-decay =`) or `default` goes back to it. The getter writes every one: those the room sets as lines,
+  `room-contents = furnished`), which then give its reflections and reverb. They override the preset. Those the
+  notecard does not set go back to the preset's each time it is applied, so commenting a line out undoes it (from a
+  script's text, a key with no value, `reverb-decay =`, or `default` does that). The getter writes every one: those the room sets as lines,
   the rest as `#` comments with the value the room has now (from its preset, its size, or the server's defaults), so
   a saved notecard shows what can be tuned. The full list, with ranges, is the server's
   `GET /api/rooms/{id}/acoustics` (and its admin UI's Acoustics panel).
+- `acoustics`, `engine` and `distance-curve` stay as they are when the notecard does not set them.
 - An unknown key, a repeated key or a bad value refuses the whole set, and the reason names the key.
+
+**Changed on 2026-12-20:** before that, an acoustic parameter taken out of the notecard, or commented out, stayed as it was.
+Now the notecard describes all of the room's acoustics, so **acoustic parameters set in the server's admin pages are lost
+when the notecard is next applied**: when it is edited, when the object is rezzed and when the region starts. To keep
+them, touch the object and save them to the notecard, before you update the module if you can.
 
 **Who:** a parcel's own room may be set by an object whose owner owns the parcel (or is deeded to the parcel's
 group), or by an estate owner or manager; the region's room only by estate owners and managers. Anyone may read.
@@ -276,7 +283,7 @@ acoustics = cathedral
 engine = acoustic
 distance-curve = default
 # Acoustic parameters, heard with the acoustic engine. Lines without # are set here; the # lines show
-# what the room has now. Remove # to set one; write it with no value (e.g. "reverb-decay =") to go back.
+# what the room has now. Remove # to set one; put it back, or delete the line, to go back to the preset's.
 # Room dimensions: with width, depth and height they give the reflections and reverb instead of the preset.
 room-width = 12
 room-depth = 8
@@ -309,7 +316,8 @@ reverb-decay = 1.6
 //   distance-curve = default   outdoor, meeting, or default (the server's)
 // The engine and distance curve change when nobody is in the room (at once if it is empty).
 // Any acoustic parameter too, heard at once, e.g. reverb-decay = 1.6, room-width = 12, floor-material = carpet,
-// reflection-delays = 12, 20, 33; a key with no value goes back to the preset's. Touching and saving writes them all,
+// reflection-delays = 12, 20, 33. Those the notecard does not set go back to the preset's each time it is applied, even
+// if they were set elsewhere (the server's admin pages): touch the object and save to keep them. Saving writes them all,
 // the ones not set as # comments with the room's current values.
 //
 // Needs the os-webrtc-sas module, and [OSSL] AllowMODFunctions = true (OpenSim's default). A parcel's own room may be

@@ -81,7 +81,10 @@ namespace osWebRtcSas
 
         // ------------------------------------------------------------------------------------------ script functions
 
-        /// <summary>Sets the room's parameters from a notecard in the object. "" on success, else the reason.</summary>
+        /// <summary>
+        /// Sets the room's parameters from a notecard in the object: acoustic parameters it does not set go back to the
+        /// preset's. "" on success, else the reason.
+        /// </summary>
         [ScriptInvocation]
         public string sasSetRoomParameters(UUID hostID, UUID scriptID, string notecard)
         {
@@ -93,13 +96,16 @@ namespace osWebRtcSas
             {
                 return $"no notecard '{notecard}' in this object";
             }
-            return SasRoomScripts.Set(scene, part, text, $"notecard '{notecard}'");
+            return SasRoomScripts.Set(scene, part, text, $"notecard '{notecard}'", whole: true);
         }
 
-        /// <summary>Sets the room's parameters from text in the notecard format. "" on success, else the reason.</summary>
+        /// <summary>
+        /// Sets the room's parameters from text in the notecard format, only those it names: a script may change one at a
+        /// time. "" on success, else the reason.
+        /// </summary>
         [ScriptInvocation]
         public string sasSetRoomParametersText(UUID hostID, UUID scriptID, string text) =>
-            Find(hostID) is var (scene, part) ? SasRoomScripts.Set(scene, part, text, "text") : "the object was not found";
+            Find(hostID) is var (scene, part) ? SasRoomScripts.Set(scene, part, text, "text", whole: false) : "the object was not found";
 
         /// <summary>Saves the room's parameters to a notecard in the object (replacing one of that name). "" or the reason.</summary>
         [ScriptInvocation]
@@ -218,9 +224,10 @@ namespace osWebRtcSas
         /// <summary>The room's own settings; any other key is one of its acoustic parameters, which the server checks.</summary>
         private static readonly string[] Keys = ["room", "acoustics", "engine", "distance-curve"];
 
-        public static string Set(Scene scene, SceneObjectPart part, string text, string source)
+        /// <param name="whole">The text describes all of the room's sound: acoustic parameters it does not set go back to the preset's.</param>
+        public static string Set(Scene scene, SceneObjectPart part, string text, string source, bool whole)
         {
-            var result = TrySet(scene, part, text);
+            var result = TrySet(scene, part, text, whole);
             var what = $"{part.Name} ({part.UUID}, owner {OwnerName(scene, part.OwnerID)}) in {scene.RegionInfo.RegionName}, {source}";
             if (result.Length > 0)
             {
@@ -229,7 +236,7 @@ namespace osWebRtcSas
             return result;
         }
 
-        private static string TrySet(Scene scene, SceneObjectPart part, string text)
+        private static string TrySet(Scene scene, SceneObjectPart part, string text, bool whole)
         {
             if (SasVoiceService.Current is not { } service)
             {
@@ -316,13 +323,7 @@ namespace osWebRtcSas
                 {
                     changes["spatialProfile"] = curve;
                 }
-                // Acoustic parameters by their notecard keys (the element's property names, which the server accepts):
-                // no value, or "default", goes back to the preset's (or the server's default).
-                var parameters = new JsonObject();
-                foreach (var (key, value) in values.Where(v => !Keys.Contains(v.Key)))
-                {
-                    parameters[key] = value is "" or "default" ? null : value;
-                }
+                var parameters = Parameters(values, whole ? room["acousticParameters"] as JsonObject : null);
                 if (parameters.Count > 0)
                 {
                     changes["acousticParameters"] = parameters;
@@ -392,6 +393,28 @@ namespace osWebRtcSas
             return (text.ToString(), null);
         }
 
+        /// <summary>
+        /// The acoustic parameters to send, by their notecard keys (the element's property names, which the server accepts):
+        /// no value, or "default", goes back to the preset's (or the server's default).
+        /// </summary>
+        /// <param name="set">What the room has set, by the server's names ("roomWidth" for "room-width"), when those that
+        /// are not in the notecard are to go back too; otherwise null.</param>
+        private static JsonObject Parameters(IReadOnlyDictionary<string, string> values, JsonObject? set)
+        {
+            static string Plain(string key) => key.Replace("-", "").ToLowerInvariant();
+            var named = values.Keys.Select(Plain).ToHashSet();
+            var parameters = new JsonObject();
+            foreach (var key in set?.Select(p => p.Key).Where(k => !named.Contains(Plain(k))) ?? [])
+            {
+                parameters[key] = null;
+            }
+            foreach (var (key, value) in values.Where(v => !Keys.Contains(v.Key)))
+            {
+                parameters[key] = value is "" or "default" ? null : value;
+            }
+            return parameters;
+        }
+
         private static readonly (string Group, string Title)[] Groups =
         [
             ("dimensions", "Room dimensions: with width, depth and height they give the reflections and reverb instead of the preset."),
@@ -410,7 +433,7 @@ namespace osWebRtcSas
             var values = acoustics["values"] as JsonObject;
             var derived = (values?["derived"] as JsonArray)?.Select(n => (string?)n).ToHashSet() ?? [];
             text.Append("# Acoustic parameters, heard with the acoustic engine. Lines without # are set here; the # lines show\n")
-                .Append("# what the room has now. Remove # to set one; write it with no value (e.g. \"reverb-decay =\") to go back.\n");
+                .Append("# what the room has now. Remove # to set one; put it back, or delete the line, to go back to the preset's.\n");
             if (values is null)
             {
                 text.Append("# (The server cannot show the values in effect: the acousticmultimixer plugin is not installed.)\n");
