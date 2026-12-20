@@ -437,6 +437,308 @@ default
 
 </details>
 
+### Playing sound files from in-world
+
+With SpatialAudioServer 0.10.0 or later, a script can have the server play sound files into the voice room its
+object stands in, heard from a place: music from a jukebox, birdsong in a garden. The files are on the server, in
+its media folder (see the server's `docs/configuration.md`, "Playing files into a room"); a script names one as
+`file:NAME`. Sources are heard only in rooms on the `acoustic` engine (the server's admin pages show them in other
+rooms as "not heard").
+
+| Function | Does |
+|---|---|
+| `string sasSetSource(string name, list settings)` | adds this prim's source of that name, or changes it; `""`, or why not |
+| `string sasPlaySource(string name)` | plays it on from where it was paused; `""`, or why not |
+| `string sasPauseSource(string name)` | pauses it; `""`, or why not |
+| `string sasRemoveSource(string name)` | removes it; `""`, or why not |
+| `list sasGetSource(string name)` | how it is, as name/value pairs (below); `[]` if this prim has no source of that name |
+| `list sasGetSources()` | the names of this prim's sources |
+
+The settings are name/value pairs, e.g.
+`sasSetSource("music", ["url", "file:waltz.ogg", "volume", 0.8, "loop", TRUE]);`
+
+- `url`: `file:NAME`, needed for a new source. A new file starts from its beginning.
+- `volume`: 0 to 4 (1: as recorded). `loop`: `TRUE` or `FALSE` (the default). `playing`: `TRUE` (the default for a
+  new source) or `FALSE`. `restart`: `TRUE` plays it from the beginning (also after it has ended, or to try a file
+  that failed again).
+- Where it is heard from: by default the prim, following it when it moves or turns. `position`, a vector in region
+  coordinates, gives it a fixed place instead; `follow`, `TRUE` makes it follow the prim again.
+- `stereo`: the width in metres between the two channels of a stereo file, either side of the prim (along its left,
+  local Y); `0` mixes it down to mono (the default). With a fixed place, the sides are either side of `position`, or
+  give the right side's own place with `right` (`position` is then the left side's).
+- `direction` and `range` are refused for now: the server does not have them yet.
+
+`sasGetSource` gives `name`, `url`, `status`, `volume`, `loop`, `playing`, `follow`, `stereo`, `position` (region
+coordinates; the left side's if stereo), `right` (if stereo), and `seconds` (how far in) and `duration` once the
+server has opened the file. `status` is the server's: `waiting` (nobody is in the room, so nothing is played; it
+goes on in time all the same), `starting`, `playing`, `paused`, `ended`, `fileNotFound`, `failed` or `notHeard`.
+A script that wants to know when a file has ended asks every few seconds, as the jukebox below does.
+
+**Whose:** a source belongs to the prim whose script made it, and its name is the prim's: other prims cannot change
+it. A name is unique in the voice room, so a second object asking for a name that is taken is refused, and the
+refusal says whose it is. Several objects may each have sources in a room, up to the server's limits (4 per room and
+16 in all by default). The same people may add sources as may set the room's sound (above), and worn objects may not.
+Deleting or taking the object removes its sources; so does a region start that finds the object gone. An object
+moved to a parcel with another voice room takes its following sources along (they start again from the beginning
+there), or they stop if its owner may not set that room. Sources made in the server's admin pages are left alone.
+
+**In the room's notecard:** the room's `Acoustics` notecard (above) may describe the controlling object's sources too,
+with `source.NAME.KEY = value` lines and the keys above (a place as `x, y, z`):
+
+```
+source.fountain.url = file:fountain.flac
+source.fountain.loop = true
+source.fountain.volume = 0.6
+source.fountain.position = 120, 64, 22
+```
+
+The notecard describes all of the sources it made: one taken out of the notecard is removed when it is next applied
+(sources made by a script's functions are left alone). Saving the notecard (touch, Yes) writes the object's sources
+too. **A module older than this one refuses a notecard with `source.` lines** (it names the line), and a server older
+than 0.10.0 refuses the sources (the room's other settings are still set).
+
+<details>
+<summary>The jukebox script (<code>scripts/sas-jukebox.lsl</code>)</summary>
+
+To try it: rez a box in a voice room on the `acoustic` engine, add a notecard called `Playlist` with one `file:NAME`
+line per file in the server's media folder, then add the script. It plays the files in turn; the owner touches it
+for a menu (play and pause, next, previous, louder, softer, stereo, stop).
+
+```lsl
+// os-webrtc-sas: WebRTC voice for OpenSimulator using SpatialAudioServer.
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+//
+// SAS jukebox: plays the files listed in the "Playlist" notecard, one after another, into the voice room this object
+// stands in. The sound comes from the object and follows it when it is moved. The owner touches it for a menu.
+//
+// The notecard: one file per line, as the SpatialAudioServer knows it (a file in its media folder), e.g.
+//   file:song-one.ogg
+//   file:song-two.flac
+// Lines that are empty or start with # are skipped.
+//
+// Needs the os-webrtc-sas module with SpatialAudioServer 0.10.0 or later, a voice room on the acoustic engine (others
+// do not play sources), and [OSSL] AllowMODFunctions = true. The object's owner must be allowed to set the room's sound:
+// the parcel owner (or an estate owner/manager) for a parcel's own room, an estate owner/manager for the region's.
+// Deleting or taking the object removes its sound.
+
+string PLAYLIST = "Playlist";
+string SOURCE = "jukebox"; // the source's name: unique in the voice room
+float WIDTH = 2.0;         // stereo: metres between the left and right channels, either side of the object
+                           // (left on the object's local +Y side, right on -Y), turning and moving with it
+
+list tracks;
+integer track;
+integer playing;
+float volume = 1.0;
+integer stereo = TRUE; // FALSE: mixed down to mono, heard from the object itself
+key reading;
+integer line;
+integer channel;
+integer listener;
+
+say(string error)
+{
+    if (error != "")
+    {
+        llOwnerSay("Jukebox: " + error);
+    }
+}
+
+play(integer n)
+{
+    integer count = llGetListLength(tracks);
+    if (count == 0)
+    {
+        llOwnerSay("Jukebox: no files in the '" + PLAYLIST + "' notecard");
+        return;
+    }
+    track = (n + count) % count;
+    string error = sasSetSource(SOURCE, ["url", llList2String(tracks, track), "volume", volume, "loop", FALSE,
+        "playing", TRUE, "restart", TRUE, "stereo", WIDTH * stereo]);
+    playing = error == "";
+    say(error);
+    if (playing)
+    {
+        llSetText(llList2String(tracks, track), <1, 1, 1>, 1);
+    }
+}
+
+// The value after a name in sasGetSource's list, "" if it is not there.
+string value(list source, string name)
+{
+    integer i = llListFindList(source, [name]);
+    if (i < 0)
+    {
+        return "";
+    }
+    return llList2String(source, i + 1);
+}
+
+menu(key who)
+{
+    llListenRemove(listener);
+    channel = -1 - (integer)llFrand(1000000000);
+    listener = llListen(channel, "", who, "");
+    string pause = "Pause";
+    if (!playing)
+    {
+        pause = "Play";
+    }
+    string width = "Stereo";
+    if (stereo)
+    {
+        width = "Mono";
+    }
+    llDialog(who, "Jukebox: " + llList2String(tracks, track) + "\nVolume " + (string)llRound(volume * 100) + "%",
+        ["Softer", "Louder", width, "Previous", pause, "Next", "Stop"], channel);
+}
+
+default
+{
+    state_entry()
+    {
+        tracks = [];
+        line = 0;
+        if (llGetInventoryType(PLAYLIST) != INVENTORY_NOTECARD)
+        {
+            llOwnerSay("Jukebox: no '" + PLAYLIST + "' notecard yet");
+            return;
+        }
+        reading = llGetNotecardLine(PLAYLIST, line);
+    }
+
+    on_rez(integer start)
+    {
+        llResetScript();
+    }
+
+    changed(integer change)
+    {
+        if (change & CHANGED_INVENTORY)
+        {
+            llResetScript();
+        }
+    }
+
+    dataserver(key query, string data)
+    {
+        if (query != reading)
+        {
+            return;
+        }
+        if (data == EOF)
+        {
+            llOwnerSay("Jukebox: " + (string)llGetListLength(tracks) + " files. Touch for the menu.");
+            // Every 2 s: on to the next file when one ends (the server says how each source is doing).
+            llSetTimerEvent(2);
+            play(0);
+            return;
+        }
+        data = llStringTrim(data, STRING_TRIM);
+        if (data != "" && llGetSubString(data, 0, 0) != "#")
+        {
+            tracks += data;
+        }
+        reading = llGetNotecardLine(PLAYLIST, ++line);
+    }
+
+    touch_start(integer n)
+    {
+        if (llDetectedKey(0) == llGetOwner())
+        {
+            menu(llDetectedKey(0));
+        }
+    }
+
+    listen(integer ch, string name, key id, string answer)
+    {
+        llListenRemove(listener);
+        if (answer == "Next")
+        {
+            play(track + 1);
+        }
+        else if (answer == "Previous")
+        {
+            play(track - 1);
+        }
+        else if (answer == "Pause")
+        {
+            say(sasPauseSource(SOURCE));
+            playing = FALSE;
+        }
+        else if (answer == "Play")
+        {
+            if (llGetListLength(sasGetSource(SOURCE)) == 0)
+            {
+                play(track);
+            }
+            else
+            {
+                say(sasPlaySource(SOURCE));
+                playing = TRUE;
+            }
+        }
+        else if (answer == "Louder" || answer == "Softer")
+        {
+            if (answer == "Louder")
+            {
+                volume = llListStatistics(LIST_STAT_MIN, [volume + 0.25, 4.0]);
+            }
+            else
+            {
+                volume = llListStatistics(LIST_STAT_MAX, [volume - 0.25, 0.0]);
+            }
+            say(sasSetSource(SOURCE, ["volume", volume]));
+        }
+        else if (answer == "Stereo" || answer == "Mono")
+        {
+            stereo = answer == "Stereo";
+            say(sasSetSource(SOURCE, ["stereo", WIDTH * stereo]));
+        }
+        else if (answer == "Stop")
+        {
+            say(sasRemoveSource(SOURCE));
+            playing = FALSE;
+            llSetText("", ZERO_VECTOR, 0);
+        }
+        if (answer != "Stop")
+        {
+            menu(id);
+        }
+    }
+
+    timer()
+    {
+        if (!playing)
+        {
+            return;
+        }
+        list source = sasGetSource(SOURCE);
+        string status = value(source, "status");
+        if (status == "ended")
+        {
+            play(track + 1);
+        }
+        else if (status == "fileNotFound" || status == "failed")
+        {
+            llOwnerSay("Jukebox: cannot play " + llList2String(tracks, track) + " (" + status + "): stopped");
+            playing = FALSE;
+        }
+        else if (status == "notHeard")
+        {
+            llOwnerSay("Jukebox: this voice room does not play sound files (it needs the acoustic engine): stopped");
+            playing = FALSE;
+        }
+        else if (llGetListLength(source) == 0)
+        {
+            playing = FALSE; // Removed elsewhere (the server's admin pages).
+        }
+    }
+}
+```
+
+</details>
+
 ## Console
 
 - `sas status`: the server's version, load, mix engines and acoustics, and this simulator's voice sessions.
