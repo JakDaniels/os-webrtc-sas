@@ -442,7 +442,8 @@ default
 With SpatialAudioServer 0.10.0 or later, a script can have the server play sound files into the voice room its
 object stands in, heard from a place: music from a jukebox, birdsong in a garden. The files are on the server, in
 its media folder (see the server's `docs/configuration.md`, "Playing files into a room"); a script names one as
-`file:NAME`. Sources are heard only in rooms on the `acoustic` engine (the server's admin pages show them in other
+`file:NAME`. A web stream (internet radio) may be named by its `http://` or `https://` address instead; the server
+refuses private and local addresses unless its settings allow them. Sources are heard only in rooms on the `acoustic` engine (the server's admin pages show them in other
 rooms as "not heard").
 
 | Function | Does |
@@ -457,7 +458,9 @@ rooms as "not heard").
 The settings are name/value pairs, e.g.
 `sasSetSource("music", ["url", "file:waltz.ogg", "volume", 0.8, "loop", TRUE]);`
 
-- `url`: `file:NAME`, needed for a new source. A new file starts from its beginning.
+- `url`: `file:NAME` or a web stream's address, needed for a new source. A new file starts from its beginning; a stream
+  is joined live (status `buffering` while it connects, `reconnecting` when it has stopped, `refused` for an address
+  the server may not reach).
 - `volume`: 0 to 4 (1: as recorded). `loop`: `TRUE` or `FALSE` (the default). `playing`: `TRUE` (the default for a
   new source) or `FALSE`. `restart`: `TRUE` plays it from the beginning (also after it has ended, or to try a file
   that failed again).
