@@ -12,7 +12,8 @@
 //   distance-curve = default   outdoor, meeting, or default (the server's)
 // The engine and distance curve change when nobody is in the room (at once if it is empty).
 // Any acoustic parameter too, heard at once, e.g. reverb-decay = 1.6, room-width = 12, floor-material = carpet,
-// reflection-delays = 12, 20, 33; a key with no value goes back to the preset's. Touching and saving writes them all,
+// reflection-delays = 12, 20, 33. Those the notecard does not set go back to the preset's each time it is applied, even
+// if they were set elsewhere (the server's admin pages): touch the object and save to keep them. Saving writes them all,
 // the ones not set as # comments with the room's current values.
 //
 // Needs the os-webrtc-sas module, and [OSSL] AllowMODFunctions = true (OpenSim's default). A parcel's own room may be
