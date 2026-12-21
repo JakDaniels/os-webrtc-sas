@@ -7,6 +7,10 @@
 // and "Right Speaker" are moved to where the left and right channels are heard from, and turned with them (their local
 // X is taken as the way they face). Put this script in the root prim. Needs SpatialAudioServer 0.10.0 or later (shapes and range:
 // with acousticmultimixer 0.5.0) and a room on the acoustic engine.
+//
+// The settings below are only the first ones. After a reset the script takes the source's settings from the server,
+// which keeps them; failing that (the source was removed, say) from the object's description, where it writes them
+// after every change ("SAS1|side|volume|range|toe-in|shape|cone|playing|address"; the address only if it fits).
 
 string SOURCE = "radio";
 string URL = "https://example.com/stream";   // your station (or "file:NAME" for a file in the server's media folder)
@@ -15,6 +19,7 @@ float VOLUME = 1.0;        // 0 to 4
 float RANGE = 0.0;         // metres it carries; 0: the room's
 float TOE = 0.0;           // degrees each side turns towards the middle (negative: outwards); heard with a shape
 string SHAPE = "everywhere";
+string CONE = "";          // a custom shape's "INNER OUTER LEVEL CUTOFF"
 integer playing = TRUE;
 
 integer channel;           // menu buttons
@@ -60,6 +65,68 @@ placeSpeakers()
     }
 }
 
+// A number without trailing zeros, for the description.
+string f2s(float f)
+{
+    string s = (string)f;
+    if (llSubStringIndex(s, ".") < 0) return s;
+    while (llGetSubString(s, -1, -1) == "0") s = llDeleteSubString(s, -1, -1);
+    if (llGetSubString(s, -1, -1) == ".") s = llDeleteSubString(s, -1, -1);
+    return s;
+}
+
+// A value from sasGetSource's name/value pairs (names are at even places); "" if missing.
+string valueOf(list pairs, string name)
+{
+    integer i;
+    for (i = 0; i + 1 < llGetListLength(pairs); i += 2)
+    {
+        if (llList2String(pairs, i) == name) return llList2String(pairs, i + 1);
+    }
+    return "";
+}
+
+// The settings into the object's description (at most 127 characters: the address is left out if it does not fit).
+save()
+{
+    string text = "SAS1|" + f2s(SIDE) + "|" + f2s(VOLUME) + "|" + f2s(RANGE) + "|" + f2s(TOE) + "|" + SHAPE + "|" + CONE +
+        "|" + (string)playing + "|";
+    if (llStringLength(text + URL) <= 127) text += URL;
+    if (llGetObjectDesc() != text) llSetObjectDesc(text);
+}
+
+// The last settings: the server's, else the description's. TRUE if they came from the server (nothing to send).
+integer restore()
+{
+    list s = sasGetSource(SOURCE);
+    if (s != [])
+    {
+        URL = valueOf(s, "url");
+        VOLUME = (float)valueOf(s, "volume");
+        SIDE = (float)valueOf(s, "stereo") / 2;
+        RANGE = (float)valueOf(s, "range");
+        TOE = (float)valueOf(s, "toein");
+        playing = (integer)valueOf(s, "playing");
+        if (valueOf(s, "shape") != "") SHAPE = valueOf(s, "shape");   // "" from a server before shapes
+        CONE = valueOf(s, "cone");
+        return TRUE;
+    }
+    list d = llParseStringKeepNulls(llGetObjectDesc(), ["|"], []);
+    if (llList2String(d, 0) == "SAS1" && llGetListLength(d) >= 9)
+    {
+        SIDE = (float)llList2String(d, 1);
+        VOLUME = (float)llList2String(d, 2);
+        RANGE = (float)llList2String(d, 3);
+        TOE = (float)llList2String(d, 4);
+        SHAPE = llList2String(d, 5);
+        CONE = llList2String(d, 6);
+        playing = (integer)llList2String(d, 7);
+        string url = llDumpList2String(llList2List(d, 8, -1), "|");
+        if (url != "") URL = url;
+    }
+    return FALSE;
+}
+
 string rangeText()
 {
     if (RANGE <= 0) return "the room's";
@@ -85,6 +152,7 @@ textBox(key who, string what, string text)
 
 mainMenu(key who)
 {
+    save();
     string play = "Pause";
     if (!playing) play = "Play";
     string sides = (string)SIDE + " m from the prim";
@@ -114,10 +182,18 @@ default
         channel = -1 - (integer)llFrand(1000000000);
         boxChannel = channel - 1;
         if (llGetLinkNumber() > 1) llOwnerSay("Put this script in the root prim: the sound follows the prim it is in.");
-        say(sasSetSource(SOURCE, ["url", URL, "volume", VOLUME, "stereo", SIDE * 2, "shape", SHAPE,
-            "range", RANGE, "toein", TOE, "playing", TRUE]));
+        if (!restore())
+        {
+            list shape = ["shape", SHAPE];
+            if (SHAPE == "custom") shape = ["cone", CONE];
+            say(sasSetSource(SOURCE, ["url", URL, "volume", VOLUME, "stereo", SIDE * 2, "range", RANGE, "toein", TOE,
+                "playing", playing] + shape));
+        }
+        save();
         placeSpeakers();
-        llOwnerSay("Playing " + URL + ". Touch me for the menu.");
+        string now = "Playing ";
+        if (!playing) now = "Paused: ";
+        llOwnerSay(now + URL + ". Touch me for the menu.");
     }
 
     touch_start(integer n)
@@ -148,7 +224,7 @@ default
             {
                 string error = sasSetSource(SOURCE, ["cone", m]);
                 say(error);
-                if (error == "") SHAPE = "custom";
+                if (error == "") { SHAPE = "custom"; CONE = m; }
             }
             mainMenu(id);
             return;
@@ -171,13 +247,14 @@ default
         else if (m == "Shape…")
         {
             menu(id, "Shape: how it sounds from different sides. A shaped source faces my red arrow.\n" +
-                "everywhere: the same all round\nspeaker: quieter and duller behind\nhorn: a narrow beam\n" +
-                "custom: your own cone", ["everywhere", "speaker", "horn", "custom…", "Back"]);
+                "everywhere: the same all round\nspeaker: quieter and duller behind\ntight-speaker: narrower\n" +
+                "horn: a narrow beam\ncustom: your own cone", ["everywhere", "speaker", "tight-speaker", "horn", "custom…", "Back"]);
             return;
         }
-        else if (m == "everywhere" || m == "speaker" || m == "horn")
+        else if (m == "everywhere" || m == "speaker" || m == "tight-speaker" || m == "horn")
         {
             SHAPE = m;
+            CONE = "";
             say(sasSetSource(SOURCE, ["shape", SHAPE]));
         }
         else if (m == "custom…")

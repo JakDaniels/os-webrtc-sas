@@ -470,7 +470,7 @@ The settings are name/value pairs, e.g.
   local Y); `0` mixes it down to mono (the default). With a fixed place, the sides are either side of `position`, or
   give the right side's own place with `right` (`position` is then the left side's).
 - `shape`: how it sounds from different sides. `everywhere` (the default) is the same all round; `speaker` is quieter
-  and duller behind; `horn` is a narrow beam. `cone`, a string of four numbers, gives a shape of your own (and makes
+  and duller behind; `tight-speaker` is narrower, between that and `horn`, a narrow beam. `cone`, a string of four numbers, gives a shape of your own (and makes
   it `custom`): `"INNER OUTER LEVEL CUTOFF"`: full level within INNER degrees of where it faces, LEVEL (0 to 1) and a
   low-pass at CUTOFF Hz (20000: none) beyond OUTER degrees, blended between, e.g. `"90 220 0.3 3000"`.
 - `direction`: the way it faces, a vector in region axes (x east, y north, z up), e.g. `llRot2Fwd(llGetRot())`. By

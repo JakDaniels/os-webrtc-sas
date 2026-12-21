@@ -110,7 +110,7 @@ namespace osWebRtcSas
         /// Adds or changes this prim's source of that name. Settings are pairs: "url", "file:NAME"; "volume", 0–4;
         /// "loop", TRUE/FALSE; "playing", TRUE/FALSE; "restart", TRUE; "position", a fixed place (region coordinates);
         /// "follow", TRUE (back to following the prim); "stereo", width in metres (0: mono); "right", the right side's
-        /// fixed place; "shape", everywhere/speaker/horn/custom; "cone", a custom shape's "INNER OUTER LEVEL CUTOFF";
+        /// fixed place; "shape", everywhere/speaker/tight-speaker/horn/custom; "cone", a custom shape's "INNER OUTER LEVEL CUTOFF";
         /// "direction", the way it faces (region axes; ZERO_VECTOR: the prim's forward axis again, the default);
         /// "range", metres it carries (0: the room's); "toein", degrees each stereo side turns towards the middle
         /// (-90 to 90; negative: outwards). "" on success, else the reason.
@@ -183,7 +183,7 @@ namespace osWebRtcSas
         public Vector3? Right;
         /// <summary>Stereo: metres between the sides (0: mono).</summary>
         public double? Width;
-        /// <summary>everywhere, speaker, horn or custom (the server checks the name).</summary>
+        /// <summary>everywhere, speaker, tight-speaker, horn or custom (the server checks the name).</summary>
         public string? Shape;
         /// <summary>A custom shape: inner and outer angles, the level and the low-pass (Hz) outside.</summary>
         public double[]? Cone;
@@ -302,7 +302,7 @@ namespace osWebRtcSas
                     return Width is null ? "stereo must be the width in metres, 0 to 100 (0: mono)" : null;
                 case "shape":
                     Shape = value is string shape && shape.Trim().Length > 0 ? shape.Trim().ToLowerInvariant() : null;
-                    return Shape is null ? "shape must be everywhere, speaker, horn or custom" : null;
+                    return Shape is null ? "shape must be everywhere, speaker, tight-speaker, horn or custom" : null;
                 case "cone":
                     var numbers = (value as string ?? "").Split([' ', ',', '<', '>'], StringSplitOptions.RemoveEmptyEntries)
                         .Select(w => double.TryParse(w, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : double.NaN).ToArray();
@@ -761,7 +761,7 @@ namespace osWebRtcSas
             text.Append("# Audio sources this object plays into the room: source.NAME.KEY = value, keys ")
                 .Append(string.Join(", ", SourceSettings.Keys.Where(k => k != "restart"))).Append(".\n")
                 .Append("# Without a position a source follows the object; stereo = width in metres. Without a direction it faces the\n")
-                .Append("# object's forward axis; shape = everywhere, speaker, horn or custom (with cone = INNER OUTER LEVEL CUTOFF).\n");
+                .Append("# object's forward axis; shape = everywhere, speaker, tight-speaker, horn or custom (with cone = INNER OUTER LEVEL CUTOFF).\n");
             foreach (var name in names)
             {
                 if (Get(scene, part, name) is not ({ } list, null))
