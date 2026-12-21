@@ -13,6 +13,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
+using OpenMetaverse;
 using System.Threading.Tasks;
 
 namespace osWebRtcSas
@@ -285,16 +286,23 @@ namespace osWebRtcSas
             }
         }
 
-        /// <summary>POST …/sources/positions: moves several sources at once (right null: leave it). Returns the ids the room does not have.</summary>
-        public IReadOnlyList<Guid> MoveSources(string roomExternalId, IReadOnlyList<(Guid Id, SasPose Left, SasPose? Right)> moves)
+        /// <summary>
+        /// POST …/sources/positions: moves (and turns) several sources at once (right or direction null: leave it).
+        /// Returns the ids the room does not have.
+        /// </summary>
+        public IReadOnlyList<Guid> MoveSources(string roomExternalId, IReadOnlyList<(Guid Id, SasPose Left, SasPose? Right, Vector3? Direction)> moves)
         {
             var list = new JsonArray();
-            foreach (var (id, left, right) in moves)
+            foreach (var (id, left, right, direction) in moves)
             {
                 var move = new JsonObject { ["id"] = id.ToString(), ["position"] = Point(left) };
                 if (right is { } r)
                 {
                     move["rightPosition"] = Point(r);
+                }
+                if (direction is { } d)
+                {
+                    move["direction"] = new JsonObject { ["x"] = d.X, ["y"] = d.Y, ["z"] = d.Z };
                 }
                 list.Add(move);
             }

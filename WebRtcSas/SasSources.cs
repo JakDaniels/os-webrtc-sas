@@ -110,7 +110,9 @@ namespace osWebRtcSas
         /// Adds or changes this prim's source of that name. Settings are pairs: "url", "file:NAME"; "volume", 0–4;
         /// "loop", TRUE/FALSE; "playing", TRUE/FALSE; "restart", TRUE; "position", a fixed place (region coordinates);
         /// "follow", TRUE (back to following the prim); "stereo", width in metres (0: mono); "right", the right side's
-        /// fixed place. "" on success, else the reason.
+        /// fixed place; "shape", everywhere/speaker/horn/custom; "cone", a custom shape's "INNER OUTER LEVEL CUTOFF";
+        /// "direction", the way it faces (region axes; ZERO_VECTOR: the prim's forward axis again, the default);
+        /// "range", metres it carries (0: the room's). "" on success, else the reason.
         /// </summary>
         [ScriptInvocation]
         public string sasSetSource(UUID hostID, UUID scriptID, string name, object[] settings)
@@ -141,7 +143,8 @@ namespace osWebRtcSas
 
         /// <summary>
         /// This prim's source of that name as pairs ("name", "url", "status", "volume", "loop", "playing", "follow",
-        /// "stereo", "position", "right" if stereo, "seconds", "duration" once known); [] if there is none. Status is the
+        /// "stereo", "position", "right" if stereo, "shape", "direction", "range" (0: the room's), "cone" if custom,
+        /// "seconds", "duration" once known); [] if there is none. Status is the
         /// server's: waiting, starting, playing, paused, ended, fileNotFound, failed or notHeard.
         /// </summary>
         [ScriptInvocation]
@@ -179,12 +182,21 @@ namespace osWebRtcSas
         public Vector3? Right;
         /// <summary>Stereo: metres between the sides (0: mono).</summary>
         public double? Width;
+        /// <summary>everywhere, speaker, horn or custom (the server checks the name).</summary>
+        public string? Shape;
+        /// <summary>A custom shape: inner and outer angles, the level and the low-pass (Hz) outside.</summary>
+        public double[]? Cone;
+        /// <summary>The way it faces; zero: the prim's forward axis (the default).</summary>
+        public Vector3? Direction;
+        /// <summary>Metres it carries; 0: the room's.</summary>
+        public double? Range;
 
         public bool IsEmpty => Url is null && Volume is null && Loop is null && Playing is null && !Restart && !Follow
-            && Position is null && Right is null && Width is null;
+            && Position is null && Right is null && Width is null && Shape is null && Cone is null && Direction is null && Range is null;
 
         /// <summary>The keys, in a notecard as source.NAME.KEY and in sasSetSource's list.</summary>
-        public static readonly string[] Keys = ["url", "volume", "loop", "playing", "restart", "position", "follow", "stereo", "right"];
+        public static readonly string[] Keys =
+            ["url", "volume", "loop", "playing", "restart", "position", "follow", "stereo", "right", "shape", "cone", "direction", "range"];
 
         public static (SourceSettings?, string?) FromList(object[] list)
         {
@@ -214,7 +226,7 @@ namespace osWebRtcSas
             foreach (var (key, text) in values)
             {
                 object value = text;
-                if (key is "position" or "right")
+                if (key is "position" or "right" or "direction")
                 {
                     if (!Vector3.TryParse(text.StartsWith('<') ? text : $"<{text}>", out var v))
                     {
@@ -222,7 +234,7 @@ namespace osWebRtcSas
                     }
                     value = v;
                 }
-                else if (key is "volume" or "stereo")
+                else if (key is "volume" or "stereo" or "range")
                 {
                     if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var d))
                     {
@@ -285,8 +297,20 @@ namespace osWebRtcSas
                 case "stereo":
                     Width = Number(value) is { } width and >= 0 and <= 100 ? width : null;
                     return Width is null ? "stereo must be the width in metres, 0 to 100 (0: mono)" : null;
-                case "direction" or "range":
-                    return $"{key} is not supported yet";
+                case "shape":
+                    Shape = value is string shape && shape.Trim().Length > 0 ? shape.Trim().ToLowerInvariant() : null;
+                    return Shape is null ? "shape must be everywhere, speaker, horn or custom" : null;
+                case "cone":
+                    var numbers = (value as string ?? "").Split([' ', ',', '<', '>'], StringSplitOptions.RemoveEmptyEntries)
+                        .Select(w => double.TryParse(w, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : double.NaN).ToArray();
+                    Cone = numbers.Length == 4 && numbers.All(double.IsFinite) ? numbers : null;
+                    return Cone is null ? "cone must be four numbers in a string: \"INNER OUTER LEVEL CUTOFF\" (degrees, degrees, 0-1, Hz)" : null;
+                case "direction":
+                    Direction = value as Vector3?;
+                    return Direction is null ? "direction must be a vector (region axes; ZERO_VECTOR: the object's forward axis)" : null;
+                case "range":
+                    Range = Number(value) is { } range and >= 0 and <= 100000 ? range : null;
+                    return Range is null ? "range must be metres, 0 to 100000 (0: the room's)" : null;
                 default:
                     return $"'{key}' is not a source setting ({string.Join(", ", Keys)})";
             }
@@ -303,6 +327,8 @@ namespace osWebRtcSas
         private const string LogHeader = "[SAS WEBRTC SOURCES]";
         public static readonly TimeSpan FollowInterval = TimeSpan.FromMilliseconds(500);
         private const float MoveThreshold = 0.05f;
+        /// <summary>A turn of more than about 3° is sent (the cosine).</summary>
+        private const float TurnThreshold = 0.9986f;
 
         private sealed class Tracked
         {
@@ -313,16 +339,22 @@ namespace osWebRtcSas
             public Owner Owner;
             public JsonObject Settings = new();
             public (Vector3 Left, Vector3? Right)? Sent;
+            /// <summary>The facing last sent, when it turns with the prim.</summary>
+            public Vector3? SentFacing;
+            /// <summary>Its shape is not everywhere, so the way it faces matters (servers before 0.10.0 have no shapes).</summary>
+            public bool Shaped;
         }
 
         /// <summary>
         /// Whose a source is, kept in the server's owner field: "PRIM-UUID", then " fixed" (does not follow the prim),
-        /// " width=N" (stereo, following) and " notecard" (made by the room's notecard) as they apply.
+        /// " width=N" (stereo, following), " notecard" (made by the room's notecard) and " aimed" (its direction was
+        /// given, so it does not turn with the prim) as they apply.
         /// </summary>
-        internal readonly record struct Owner(UUID Part, bool Fixed, double Width, bool Notecard)
+        internal readonly record struct Owner(UUID Part, bool Fixed, double Width, bool Notecard, bool Aimed = false)
         {
             public override string ToString() =>
-                $"{Part}{(Fixed ? " fixed" : "")}{(Width > 0 ? $" width={Width.ToString("0.###", CultureInfo.InvariantCulture)}" : "")}{(Notecard ? " notecard" : "")}";
+                $"{Part}{(Fixed ? " fixed" : "")}{(Width > 0 ? $" width={Width.ToString("0.###", CultureInfo.InvariantCulture)}" : "")}" +
+                $"{(Notecard ? " notecard" : "")}{(Aimed ? " aimed" : "")}";
 
             public static Owner? Parse(string? text)
             {
@@ -333,7 +365,7 @@ namespace osWebRtcSas
                 }
                 var width = words.Skip(1).Where(w => w.StartsWith("width=", StringComparison.Ordinal))
                     .Select(w => double.TryParse(w[6..], NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : 0).FirstOrDefault();
-                return new Owner(part, words.Contains("fixed"), width, words.Contains("notecard"));
+                return new Owner(part, words.Contains("fixed"), width, words.Contains("notecard"), words.Contains("aimed"));
             }
         }
 
@@ -381,7 +413,11 @@ namespace osWebRtcSas
                 {
                     ["url"] = (string?)source["url"], ["volume"] = (double?)source["volume"] ?? 1,
                     ["loop"] = (bool?)source["loop"] ?? false, ["playing"] = (bool?)source["playing"] ?? true,
+                    ["shape"] = (string?)source["shape"], ["cone"] = source["cone"]?.DeepClone(), ["range"] = (double?)source["range"],
+                    ["direction"] = source["direction"]?.DeepClone(),
                 },
+                Shaped = (string?)source["shape"] is { } shape && shape != "everywhere",
+                SentFacing = Facing(source["direction"]),
             };
             if (Place(scene, source["position"]) is { } left)
             {
@@ -462,7 +498,8 @@ namespace osWebRtcSas
                 var owner = new Owner(part.UUID,
                     settings.Position is not null || (!settings.Follow && was?.Fixed == true),
                     settings.Width ?? (settings.Right is not null ? 0 : was?.Width ?? 0),
-                    fromNotecard || was?.Notecard == true);
+                    fromNotecard || was?.Notecard == true,
+                    settings.Direction is { } aim ? aim != Vector3.Zero : was?.Aimed == true);
                 var body = new JsonObject { ["owner"] = owner.ToString() };
                 if (settings.Url is not null)
                 {
@@ -484,6 +521,20 @@ namespace osWebRtcSas
                 {
                     body["restart"] = true;
                 }
+                if (settings.Shape is { } shape)
+                {
+                    body["shape"] = shape;
+                }
+                if (settings.Cone is { } cone)
+                {
+                    body["cone"] = new JsonObject { ["inner"] = cone[0], ["outer"] = cone[1], ["outerGain"] = cone[2], ["outerCutoff"] = cone[3] };
+                }
+                if (settings.Range is { } range)
+                {
+                    body["range"] = range;
+                }
+                // The way it faces: as given, or the prim's forward axis (sent always: harmless while it sounds the same all round).
+                body["direction"] = Vector(owner.Aimed ? settings.Direction ?? Facing(tracked?.Settings["direction"]) ?? ForwardOf(part) : ForwardOf(part));
                 (Vector3 Left, Vector3? Right)? place = null;
                 if (!owner.Fixed && (was is null || settings.Follow || settings.Width is not null || was.Value.Fixed))
                 {
@@ -641,6 +692,14 @@ namespace osWebRtcSas
             {
                 list.AddRange(["right", right]);
             }
+            list.AddRange(["shape", (string?)source["shape"] ?? "everywhere", "direction", Facing(source["direction"]) ?? Vector3.UnitX,
+                "range", (float)((double?)source["range"] ?? 0)]);
+            if ((string?)source["shape"] == "custom" && source["cone"] is JsonObject c)
+            {
+                list.AddRange(["cone", string.Create(CultureInfo.InvariantCulture,
+                    $"{(double?)c["inner"]} {(double?)c["outer"]} {(double?)c["outerGain"]} {(double?)c["outerCutoff"]}")]);
+            }
+            list.AddRange(["aimed", tracked.Owner.Aimed ? 1 : 0]);
             if ((double?)source["positionSeconds"] is { } seconds)
             {
                 list.AddRange(["seconds", (float)seconds]);
@@ -690,7 +749,8 @@ namespace osWebRtcSas
             var names = NamesOf(part.UUID);
             text.Append("# Audio sources this object plays into the room: source.NAME.KEY = value, keys ")
                 .Append(string.Join(", ", SourceSettings.Keys.Where(k => k != "restart"))).Append(".\n")
-                .Append("# Without a position a source follows the object; stereo = width in metres.\n");
+                .Append("# Without a position a source follows the object; stereo = width in metres. Without a direction it faces the\n")
+                .Append("# object's forward axis; shape = everywhere, speaker, horn or custom (with cone = INNER OUTER LEVEL CUTOFF).\n");
             foreach (var name in names)
             {
                 if (Get(scene, part, name) is not ({ } list, null))
@@ -719,6 +779,22 @@ namespace osWebRtcSas
                 {
                     text.Append(prefix).Append("stereo = ").Append(((float)values["stereo"]).ToString("0.###", CultureInfo.InvariantCulture)).Append('\n');
                 }
+                if ((string)values["shape"] != "everywhere")
+                {
+                    text.Append(prefix).Append("shape = ").Append(values["shape"]).Append('\n');
+                }
+                if (values.TryGetValue("cone", out var cone))
+                {
+                    text.Append(prefix).Append("cone = ").Append(cone).Append('\n');
+                }
+                if ((int)values["aimed"] != 0)
+                {
+                    text.Append(prefix).Append("direction = ").Append(Format((Vector3)values["direction"])).Append('\n');
+                }
+                if ((float)values["range"] > 0)
+                {
+                    text.Append(prefix).Append("range = ").Append(((float)values["range"]).ToString("0.###", CultureInfo.InvariantCulture)).Append('\n');
+                }
             }
         }
 
@@ -741,7 +817,7 @@ namespace osWebRtcSas
                 {
                     all = [.. Sources.Values];
                 }
-                var byRoom = new Dictionary<string, List<(Tracked T, Vector3 Left, Vector3? Right, SasPose L, SasPose? R)>>();
+                var byRoom = new Dictionary<string, List<(Tracked T, Vector3 Left, Vector3? Right, Vector3? Facing, SasPose L, SasPose? R)>>();
                 foreach (var t in all)
                 {
                     if (!SceneManager.Instance.TryGetScene(t.Region, out var scene))
@@ -766,30 +842,50 @@ namespace osWebRtcSas
                         }
                         continue;
                     }
+                    // The way it faces, if it turns with the prim and its shape makes that matter.
+                    Vector3? facing = null;
+                    if (t.Shaped && !t.Owner.Aimed)
+                    {
+                        var forward = ForwardOf(part);
+                        if (t.SentFacing is not { } was || Vector3.Dot(was, forward) < TurnThreshold)
+                        {
+                            facing = forward;
+                        }
+                    }
+                    (Vector3 Left, Vector3? Right) place;
                     if (t.Owner.Fixed)
                     {
-                        continue;
+                        if (facing is null || t.Sent is not { } at)
+                        {
+                            continue;
+                        }
+                        place = at; // turned where it is: its place goes too, as servers before 0.10.0 need one
                     }
-                    var (left, right) = Following(part, t.Owner.Width);
-                    if (t.Sent is { } sent && Vector3.Distance(sent.Left, left) < MoveThreshold
-                        && (right is null || sent.Right is { } r && Vector3.Distance(r, right.Value) < MoveThreshold))
+                    else
                     {
-                        continue;
+                        place = Following(part, t.Owner.Width);
+                        if (facing is null && t.Sent is { } sent && Vector3.Distance(sent.Left, place.Left) < MoveThreshold
+                            && (place.Right is null || sent.Right is { } r && Vector3.Distance(r, place.Right.Value) < MoveThreshold))
+                        {
+                            continue;
+                        }
                     }
+                    var (left, right) = place;
                     if (!byRoom.TryGetValue(t.Room, out var list))
                     {
                         byRoom[t.Room] = list = [];
                     }
-                    list.Add((t, left, right, Pose(scene, left), right is { } rr ? Pose(scene, rr) : null));
+                    list.Add((t, left, right, facing, Pose(scene, left), right is { } rr ? Pose(scene, rr) : null));
                 }
                 foreach (var (room, list) in byRoom)
                 {
                     try
                     {
-                        var unknown = service.Client.MoveSources(room, list.Select(e => (e.T.Id, e.L, e.R)).ToList());
+                        var unknown = service.Client.MoveSources(room, list.Select(e => (e.T.Id, e.L, e.R, e.Facing)).ToList());
                         foreach (var e in list)
                         {
                             e.T.Sent = (e.Left, e.Right);
+                            e.T.SentFacing = e.Facing ?? e.T.SentFacing;
                         }
                         if (unknown.Count > 0)
                         {
@@ -831,6 +927,11 @@ namespace osWebRtcSas
             {
                 Url = (string?)t.Settings["url"], Volume = (double?)t.Settings["volume"], Loop = (bool?)t.Settings["loop"],
                 Playing = (bool?)t.Settings["playing"], Width = t.Owner.Width,
+                Shape = (string?)t.Settings["shape"], Range = (double?)t.Settings["range"],
+                Direction = t.Owner.Aimed ? Facing(t.Settings["direction"]) : null,
+                Cone = t.Settings["cone"] is JsonObject c && (string?)t.Settings["shape"] == "custom"
+                    ? [(double?)c["inner"] ?? 360, (double?)c["outer"] ?? 360, (double?)c["outerGain"] ?? 0, (double?)c["outerCutoff"] ?? 20000]
+                    : null,
             };
             if (Set(scene, part, t.Name, settings, t.Owner.Notecard) is { Length: > 0 } error)
             {
@@ -907,6 +1008,22 @@ namespace osWebRtcSas
             var half = new Vector3(0, (float)(width / 2), 0) * rotation;
             return (middle + half, middle - half);
         }
+
+        /// <summary>The prim's forward axis (+X), the way a source faces unless given.</summary>
+        private static Vector3 ForwardOf(SceneObjectPart part)
+        {
+            var forward = Vector3.UnitX * part.GetWorldRotation();
+            return forward / forward.Length();
+        }
+
+        /// <summary>A direction from the server, normalised; null if none.</summary>
+        private static Vector3? Facing(JsonNode? node) =>
+            node is JsonObject d && (double?)d["x"] is { } x && (double?)d["y"] is { } y && (double?)d["z"] is { } z
+                && new Vector3((float)x, (float)y, (float)z) is var v && v.LengthSquared() > 1e-12f
+                ? v / v.Length()
+                : null;
+
+        private static JsonObject Vector(Vector3 v) => new() { ["x"] = v.X, ["y"] = v.Y, ["z"] = v.Z };
 
         private static SasPose Pose(Scene scene, Vector3 p) =>
             new(scene.RegionInfo.WorldLocX + p.X, scene.RegionInfo.WorldLocY + p.Y, p.Z, 0, 0, 0, 1);

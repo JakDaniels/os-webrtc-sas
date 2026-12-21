@@ -469,10 +469,20 @@ The settings are name/value pairs, e.g.
 - `stereo`: the width in metres between the two channels of a stereo file, either side of the prim (along its left,
   local Y); `0` mixes it down to mono (the default). With a fixed place, the sides are either side of `position`, or
   give the right side's own place with `right` (`position` is then the left side's).
-- `direction` and `range` are refused for now: the server does not have them yet.
+- `shape`: how it sounds from different sides. `everywhere` (the default) is the same all round; `speaker` is quieter
+  and duller behind; `horn` is a narrow beam. `cone`, a string of four numbers, gives a shape of your own (and makes
+  it `custom`): `"INNER OUTER LEVEL CUTOFF"`: full level within INNER degrees of where it faces, LEVEL (0 to 1) and a
+  low-pass at CUTOFF Hz (20000: none) beyond OUTER degrees, blended between, e.g. `"90 220 0.3 3000"`.
+- `direction`: the way it faces, a vector in region axes (x east, y north, z up), e.g. `llRot2Fwd(llGetRot())`. By
+  default it faces the prim's forward axis (local X) and turns with the prim; `ZERO_VECTOR` goes back to that.
+- `range`: how far it carries, in metres: the room's distance curve stretched to that length. `0` is the room's own
+  (the default).
+- Shapes, direction and range need SpatialAudioServer 0.10.0 with acousticmultimixer 0.5.0 or later; older ones
+  ignore them.
 
 `sasGetSource` gives `name`, `url`, `status`, `volume`, `loop`, `playing`, `follow`, `stereo`, `position` (region
-coordinates; the left side's if stereo), `right` (if stereo), and `seconds` (how far in) and `duration` once the
+coordinates; the left side's if stereo), `right` (if stereo), `shape`, `direction`, `range` (0: the room's), `cone`
+(if custom), `aimed` (`TRUE` if a direction was given), and `seconds` (how far in) and `duration` once the
 server has opened the file. `status` is the server's: `waiting` (nobody is in the room, so nothing is played; it
 goes on in time all the same), `starting`, `playing`, `paused`, `ended`, `fileNotFound`, `failed` or `notHeard`.
 A script that wants to know when a file has ended asks every few seconds, as the jukebox below does.
@@ -493,7 +503,11 @@ source.fountain.url = file:fountain.flac
 source.fountain.loop = true
 source.fountain.volume = 0.6
 source.fountain.position = 120, 64, 22
+source.fountain.range = 25
 ```
+
+A module from before shapes (0.10.0 test builds) refuses `shape`, `cone`, `direction` and `range`, in a notecard and
+in `sasSetSource`.
 
 The notecard describes all of the sources it made: one taken out of the notecard is removed when it is next applied
 (sources made by a script's functions are left alone). Saving the notecard (touch, Yes) writes the object's sources
