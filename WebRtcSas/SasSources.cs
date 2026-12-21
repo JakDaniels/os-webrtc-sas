@@ -112,7 +112,8 @@ namespace osWebRtcSas
         /// "follow", TRUE (back to following the prim); "stereo", width in metres (0: mono); "right", the right side's
         /// fixed place; "shape", everywhere/speaker/horn/custom; "cone", a custom shape's "INNER OUTER LEVEL CUTOFF";
         /// "direction", the way it faces (region axes; ZERO_VECTOR: the prim's forward axis again, the default);
-        /// "range", metres it carries (0: the room's). "" on success, else the reason.
+        /// "range", metres it carries (0: the room's); "toein", degrees each stereo side turns towards the middle
+        /// (-90 to 90; negative: outwards). "" on success, else the reason.
         /// </summary>
         [ScriptInvocation]
         public string sasSetSource(UUID hostID, UUID scriptID, string name, object[] settings)
@@ -143,7 +144,7 @@ namespace osWebRtcSas
 
         /// <summary>
         /// This prim's source of that name as pairs ("name", "url", "status", "volume", "loop", "playing", "follow",
-        /// "stereo", "position", "right" if stereo, "shape", "direction", "range" (0: the room's), "cone" if custom,
+        /// "stereo", "position", "right" if stereo, "shape", "direction", "range" (0: the room's), "toein", "cone" if custom,
         /// "seconds", "duration" once known); [] if there is none. Status is the
         /// server's: waiting, starting, playing, paused, ended, fileNotFound, failed or notHeard.
         /// </summary>
@@ -190,13 +191,15 @@ namespace osWebRtcSas
         public Vector3? Direction;
         /// <summary>Metres it carries; 0: the room's.</summary>
         public double? Range;
+        /// <summary>Stereo: degrees each side turns towards the middle.</summary>
+        public double? ToeIn;
 
         public bool IsEmpty => Url is null && Volume is null && Loop is null && Playing is null && !Restart && !Follow
-            && Position is null && Right is null && Width is null && Shape is null && Cone is null && Direction is null && Range is null;
+            && Position is null && Right is null && Width is null && Shape is null && Cone is null && Direction is null && Range is null && ToeIn is null;
 
         /// <summary>The keys, in a notecard as source.NAME.KEY and in sasSetSource's list.</summary>
         public static readonly string[] Keys =
-            ["url", "volume", "loop", "playing", "restart", "position", "follow", "stereo", "right", "shape", "cone", "direction", "range"];
+            ["url", "volume", "loop", "playing", "restart", "position", "follow", "stereo", "right", "shape", "cone", "direction", "range", "toein"];
 
         public static (SourceSettings?, string?) FromList(object[] list)
         {
@@ -234,7 +237,7 @@ namespace osWebRtcSas
                     }
                     value = v;
                 }
-                else if (key is "volume" or "stereo" or "range")
+                else if (key is "volume" or "stereo" or "range" or "toein")
                 {
                     if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var d))
                     {
@@ -311,6 +314,9 @@ namespace osWebRtcSas
                 case "range":
                     Range = Number(value) is { } range and >= 0 and <= 100000 ? range : null;
                     return Range is null ? "range must be metres, 0 to 100000 (0: the room's)" : null;
+                case "toein":
+                    ToeIn = Number(value) is { } toeIn and >= -90 and <= 90 ? toeIn : null;
+                    return ToeIn is null ? "toein must be degrees, -90 to 90 (each stereo side turned towards the middle; negative: outwards)" : null;
                 default:
                     return $"'{key}' is not a source setting ({string.Join(", ", Keys)})";
             }
@@ -414,6 +420,7 @@ namespace osWebRtcSas
                     ["url"] = (string?)source["url"], ["volume"] = (double?)source["volume"] ?? 1,
                     ["loop"] = (bool?)source["loop"] ?? false, ["playing"] = (bool?)source["playing"] ?? true,
                     ["shape"] = (string?)source["shape"], ["cone"] = source["cone"]?.DeepClone(), ["range"] = (double?)source["range"],
+                    ["toeIn"] = (double?)source["toeIn"] ?? 0,
                     ["direction"] = source["direction"]?.DeepClone(),
                 },
                 Shaped = (string?)source["shape"] is { } shape && shape != "everywhere",
@@ -532,6 +539,10 @@ namespace osWebRtcSas
                 if (settings.Range is { } range)
                 {
                     body["range"] = range;
+                }
+                if (settings.ToeIn is { } toeIn)
+                {
+                    body["toeIn"] = toeIn;
                 }
                 // The way it faces: as given, or the prim's forward axis (sent always: harmless while it sounds the same all round).
                 body["direction"] = Vector(owner.Aimed ? settings.Direction ?? Facing(tracked?.Settings["direction"]) ?? ForwardOf(part) : ForwardOf(part));
@@ -693,7 +704,7 @@ namespace osWebRtcSas
                 list.AddRange(["right", right]);
             }
             list.AddRange(["shape", (string?)source["shape"] ?? "everywhere", "direction", Facing(source["direction"]) ?? Vector3.UnitX,
-                "range", (float)((double?)source["range"] ?? 0)]);
+                "range", (float)((double?)source["range"] ?? 0), "toein", (float)((double?)source["toeIn"] ?? 0)]);
             if ((string?)source["shape"] == "custom" && source["cone"] is JsonObject c)
             {
                 list.AddRange(["cone", string.Create(CultureInfo.InvariantCulture,
@@ -790,6 +801,10 @@ namespace osWebRtcSas
                 if ((int)values["aimed"] != 0)
                 {
                     text.Append(prefix).Append("direction = ").Append(Format((Vector3)values["direction"])).Append('\n');
+                }
+                if ((float)values["toein"] != 0)
+                {
+                    text.Append(prefix).Append("toein = ").Append(((float)values["toein"]).ToString("0.###", CultureInfo.InvariantCulture)).Append('\n');
                 }
                 if ((float)values["range"] > 0)
                 {
@@ -927,7 +942,7 @@ namespace osWebRtcSas
             {
                 Url = (string?)t.Settings["url"], Volume = (double?)t.Settings["volume"], Loop = (bool?)t.Settings["loop"],
                 Playing = (bool?)t.Settings["playing"], Width = t.Owner.Width,
-                Shape = (string?)t.Settings["shape"], Range = (double?)t.Settings["range"],
+                Shape = (string?)t.Settings["shape"], Range = (double?)t.Settings["range"], ToeIn = (double?)t.Settings["toeIn"],
                 Direction = t.Owner.Aimed ? Facing(t.Settings["direction"]) : null,
                 Cone = t.Settings["cone"] is JsonObject c && (string?)t.Settings["shape"] == "custom"
                     ? [(double?)c["inner"] ?? 360, (double?)c["outer"] ?? 360, (double?)c["outerGain"] ?? 0, (double?)c["outerCutoff"] ?? 20000]

@@ -477,11 +477,13 @@ The settings are name/value pairs, e.g.
   default it faces the prim's forward axis (local X) and turns with the prim; `ZERO_VECTOR` goes back to that.
 - `range`: how far it carries, in metres: the room's distance curve stretched to that length. `0` is the room's own
   (the default).
-- Shapes, direction and range need SpatialAudioServer 0.10.0 with acousticmultimixer 0.5.0 or later; older ones
+- `toein`: for stereo, degrees each side is turned towards the middle about the vertical (`-90` to `90`; negative
+  turns them outwards; `0`, the default, faces both the same way). Heard with a shape other than `everywhere`.
+- Shapes, direction, range and toe-in need SpatialAudioServer 0.10.0 with acousticmultimixer 0.5.0 or later; older ones
   ignore them.
 
 `sasGetSource` gives `name`, `url`, `status`, `volume`, `loop`, `playing`, `follow`, `stereo`, `position` (region
-coordinates; the left side's if stereo), `right` (if stereo), `shape`, `direction`, `range` (0: the room's), `cone`
+coordinates; the left side's if stereo), `right` (if stereo), `shape`, `direction`, `range` (0: the room's), `toein`, `cone`
 (if custom), `aimed` (`TRUE` if a direction was given), and `seconds` (how far in) and `duration` once the
 server has opened the file. `status` is the server's: `waiting` (nobody is in the room, so nothing is played; it
 goes on in time all the same), `starting`, `playing`, `paused`, `ended`, `fileNotFound`, `failed` or `notHeard`.
@@ -506,13 +508,17 @@ source.fountain.position = 120, 64, 22
 source.fountain.range = 25
 ```
 
-A module from before shapes (0.10.0 test builds) refuses `shape`, `cone`, `direction` and `range`, in a notecard and
+A module from before shapes (0.10.0 test builds) refuses `shape`, `cone`, `direction`, `range` and `toein`, in a notecard and
 in `sasSetSource`.
 
 The notecard describes all of the sources it made: one taken out of the notecard is removed when it is next applied
 (sources made by a script's functions are left alone). Saving the notecard (touch, Yes) writes the object's sources
 too. **A module older than this one refuses a notecard with `source.` lines** (it names the line), and a server older
 than 0.10.0 refuses the sources (the room's other settings are still set).
+
+`scripts/sas-stereo-stream.lsl` plays a web stream in stereo from a menu (stream address, shape, cone, range, how far
+each side is from the prim, toe-in, volume), and moves and turns linked prims named `Left Speaker` and `Right Speaker`
+to where the two channels are heard from. Put it in the root prim and set its `URL`.
 
 <details>
 <summary>The jukebox script (<code>scripts/sas-jukebox.lsl</code>)</summary>
