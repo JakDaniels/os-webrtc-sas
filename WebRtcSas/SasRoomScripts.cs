@@ -147,7 +147,7 @@ namespace osWebRtcSas
 
         // ------------------------------------------------------------------------------------------------ notecards
 
-        private static (Scene, SceneObjectPart)? Find(UUID hostID)
+        internal static (Scene, SceneObjectPart)? Find(UUID hostID)
         {
             foreach (var scene in SceneManager.Instance.Scenes)
             {
@@ -250,6 +250,10 @@ namespace osWebRtcSas
             {
                 return error;
             }
+            if (TakeSources(values) is var (sources, sourceError) && sourceError is not null)
+            {
+                return sourceError;
+            }
             if (!values.TryGetValue("room", out var wantedRoom))
             {
                 return "the 'room = parcel' or 'room = region' line is missing: it says which voice room these settings are for";
@@ -268,14 +272,9 @@ namespace osWebRtcSas
             {
                 return "this parcel has its own voice room, and these settings are for the region's room (room = region)";
             }
-            var estate = scene.RegionInfo.EstateSettings.IsEstateManagerOrOwner(part.OwnerID);
-            if (!parcelRoom && !estate)
+            if (MayChange(scene, part, parcelRoom) is { } refused)
             {
-                return "only estate owners and managers may set the region's voice room";
-            }
-            if (parcelRoom && !estate && scene.LandChannel.GetLandObject(part.AbsolutePosition.X, part.AbsolutePosition.Y)?.LandData.OwnerID != part.OwnerID)
-            {
-                return "the object's owner must own the parcel (or be an estate owner or manager)";
+                return refused;
             }
 
             lock (SetLock)
@@ -341,8 +340,14 @@ namespace osWebRtcSas
                     $"distance curve {(string?)room["spatialProfile"] ?? "default"}{Waiting(room)}" +
                     (parameters.Count > 0 ? $", acoustic parameters {(room["acousticParameters"]?.ToJsonString() ?? "none")}" : "") +
                     $", set by {part.Name} ({part.UUID}, owner {OwnerName(scene, part.OwnerID)})");
-                return string.Empty;
             }
+            // Only notecards with source lines (or a whole notecard, which removes those it no longer has) touch sources,
+            // so a module and server from before audio sources go on as they did.
+            if ((sources.Count > 0 || whole) && SasSources.FromNotecard(scene, part, sources, whole) is { Length: > 0 } problems)
+            {
+                return $"the room's sound is set, but not all its audio sources: {problems}";
+            }
+            return string.Empty;
         }
 
         /// <summary>The room's settings in the notecard format, or the reason they could not be read.</summary>
@@ -390,6 +395,7 @@ namespace osWebRtcSas
                 // A server from before acoustic parameters: the room's settings above are still right.
                 text.Append("# No acoustic parameters from SpatialAudioServer: ").Append(e.Message).Append('\n');
             }
+            SasSources.AppendLines(text, scene, part);
             return (text.ToString(), null);
         }
 
@@ -497,7 +503,26 @@ namespace osWebRtcSas
                 ? $" (still using {(string?)inUse["engine"]}, {(string?)inUse["spatialProfile"] ?? "default"} until the room is empty)"
                 : string.Empty;
 
-        private static (string ExternalId, string Name, bool Parcel) RoomOf(Scene scene, SceneObjectPart part)
+        /// <summary>
+        /// Null if the object's owner may change the voice room it stands in (the parcel's own room: the parcel owner
+        /// or an estate owner or manager; the region's: an estate owner or manager), else why not.
+        /// </summary>
+        internal static string? MayChange(Scene scene, SceneObjectPart part, bool parcelRoom)
+        {
+            var estate = scene.RegionInfo.EstateSettings.IsEstateManagerOrOwner(part.OwnerID);
+            if (!parcelRoom && !estate)
+            {
+                return "only estate owners and managers may set the region's voice room";
+            }
+            var p = part.ParentGroup.AbsolutePosition;
+            if (parcelRoom && !estate && scene.LandChannel.GetLandObject(p.X, p.Y)?.LandData.OwnerID != part.OwnerID)
+            {
+                return "the object's owner must own the parcel (or be an estate owner or manager)";
+            }
+            return null;
+        }
+
+        internal static (string ExternalId, string Name, bool Parcel) RoomOf(Scene scene, SceneObjectPart part)
         {
             var p = part.ParentGroup.AbsolutePosition;
             return SasVoiceService.RoomForParcel(scene, scene.LandChannel?.GetLandObject(p.X, p.Y));
@@ -525,6 +550,28 @@ namespace osWebRtcSas
                 }
                 var key = line[..equals].Trim().ToLowerInvariant();
                 var value = line[(equals + 1)..].Trim().ToLowerInvariant();
+                if (key.StartsWith(SourcePrefix, StringComparison.Ordinal))
+                {
+                    // source.NAME.KEY: the name and value keep their case (file names are case-sensitive).
+                    var raw = line[..equals].Trim();
+                    var dot = raw.LastIndexOf('.');
+                    var name = dot > SourcePrefix.Length ? raw[SourcePrefix.Length..dot].Trim() : "";
+                    var sourceKey = raw[(dot + 1)..].Trim().ToLowerInvariant();
+                    value = line[(equals + 1)..].Trim();
+                    if (name.Length == 0 || !SourceSettings.Keys.Contains(sourceKey))
+                    {
+                        return (values, $"line {i + 1}: '{raw}' is not source.NAME.KEY (keys: {string.Join(", ", SourceSettings.Keys)})");
+                    }
+                    if (value.Length == 0)
+                    {
+                        return (values, $"line {i + 1}: {raw} has no value");
+                    }
+                    if (!values.TryAdd($"{SourcePrefix}{name}.{sourceKey}", value))
+                    {
+                        return (values, $"line {i + 1}: {raw} is set twice");
+                    }
+                    continue;
+                }
                 if (!Keys.Contains(key) && !IsParameterKey(key))
                 {
                     return (values, $"line {i + 1}: '{key}' is not a key (the room's: {string.Join(", ", Keys)}; or an acoustic parameter)");
@@ -542,10 +589,34 @@ namespace osWebRtcSas
             return (values, null);
         }
 
+        private const string SourcePrefix = "source.";
+
+        /// <summary>Takes the source.NAME.KEY lines out of <paramref name="values"/>, as settings by source name.</summary>
+        internal static (Dictionary<string, SourceSettings> Sources, string? Error) TakeSources(Dictionary<string, string> values)
+        {
+            var lines = values.Where(v => v.Key.StartsWith(SourcePrefix, StringComparison.OrdinalIgnoreCase)).ToList();
+            var sources = new Dictionary<string, SourceSettings>(StringComparer.OrdinalIgnoreCase);
+            foreach (var group in lines.GroupBy(v => v.Key[SourcePrefix.Length..v.Key.LastIndexOf('.')], StringComparer.OrdinalIgnoreCase))
+            {
+                var (settings, error) = SourceSettings.FromNotecard(group.Key,
+                    group.ToDictionary(v => v.Key[(v.Key.LastIndexOf('.') + 1)..], v => v.Value));
+                if (error is not null)
+                {
+                    return (sources, error);
+                }
+                sources[group.Key] = settings!;
+            }
+            foreach (var (key, _) in lines)
+            {
+                values.Remove(key);
+            }
+            return (sources, null);
+        }
+
         /// <summary>Looks like an acoustic parameter's key (e.g. reverb-decay); the server says whether it is one.</summary>
         private static bool IsParameterKey(string key) => key.Length is > 0 and <= 40 && key.All(c => c is >= 'a' and <= 'z' or '-');
 
-        private static string OwnerName(Scene scene, UUID id) =>
+        internal static string OwnerName(Scene scene, UUID id) =>
             scene.RequestModuleInterface<IUserManagement>()?.GetUserName(id) is { Length: > 0 } name ? name : id.ToString();
     }
 }

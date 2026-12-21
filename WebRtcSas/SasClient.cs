@@ -13,6 +13,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
+using OpenMetaverse;
 using System.Threading.Tasks;
 
 namespace osWebRtcSas
@@ -258,6 +259,61 @@ namespace osWebRtcSas
             }
             Send(HttpMethod.Post, $"signal/{participantId}/ice", body, sessionToken);
         }
+
+        /// <summary>GET /api/rooms/by-external/{room}/sources: the room's audio sources (servers from 0.10.0).</summary>
+        public JsonArray Sources(string roomExternalId) =>
+            SendArray(HttpMethod.Get, $"api/rooms/by-external/{Escape(roomExternalId)}/sources");
+
+        /// <summary>POST /api/rooms/by-external/{room}/sources: adds an audio source; returns it as the server shows it.</summary>
+        public JsonObject AddSource(string roomExternalId, JsonObject source) =>
+            Send(HttpMethod.Post, $"api/rooms/by-external/{Escape(roomExternalId)}/sources", source, null)!;
+
+        /// <summary>PATCH …/sources/{id}: changes only what <paramref name="changes"/> names.</summary>
+        public JsonObject UpdateSource(string roomExternalId, Guid sourceId, JsonObject changes) =>
+            Send(HttpMethod.Patch, $"api/rooms/by-external/{Escape(roomExternalId)}/sources/{sourceId}", changes, null)!;
+
+        /// <summary>DELETE …/sources/{id}. False if the server no longer had it.</summary>
+        public bool RemoveSource(string roomExternalId, Guid sourceId)
+        {
+            try
+            {
+                Send(HttpMethod.Delete, $"api/rooms/by-external/{Escape(roomExternalId)}/sources/{sourceId}", null, null);
+                return true;
+            }
+            catch (SasException e) when (e.Status == 404)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// POST …/sources/positions: moves (and turns) several sources at once (right or direction null: leave it).
+        /// Returns the ids the room does not have.
+        /// </summary>
+        public IReadOnlyList<Guid> MoveSources(string roomExternalId, IReadOnlyList<(Guid Id, SasPose Left, SasPose? Right, Vector3? Direction)> moves)
+        {
+            var list = new JsonArray();
+            foreach (var (id, left, right, direction) in moves)
+            {
+                var move = new JsonObject { ["id"] = id.ToString(), ["position"] = Point(left) };
+                if (right is { } r)
+                {
+                    move["rightPosition"] = Point(r);
+                }
+                if (direction is { } d)
+                {
+                    move["direction"] = new JsonObject { ["x"] = d.X, ["y"] = d.Y, ["z"] = d.Z };
+                }
+                list.Add(move);
+            }
+            var reply = Send(HttpMethod.Post, $"api/rooms/by-external/{Escape(roomExternalId)}/sources/positions",
+                new JsonObject { ["sources"] = list }, null);
+            return (reply?["unknown"] as JsonArray ?? []).Select(n => Guid.TryParse((string?)n, out var g) ? g : Guid.Empty)
+                .Where(g => g != Guid.Empty).ToList();
+        }
+
+        /// <summary>A place in the API's form (x, y, z; the pose's rotation is not sent).</summary>
+        public static JsonObject Point(SasPose p) => new() { ["x"] = p.X, ["y"] = p.Y, ["z"] = p.Z };
 
         public void Dispose() => _http.Dispose();
 
